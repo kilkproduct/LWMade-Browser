@@ -1,0 +1,136 @@
+package com.lwmade.browser.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import com.lwmade.browser.ui.components.BrowserScreen
+import com.lwmade.browser.ui.screens.AboutScreen
+import com.lwmade.browser.ui.screens.BookmarksScreen
+import com.lwmade.browser.ui.screens.DownloadsScreen
+import com.lwmade.browser.ui.screens.ExtensionsScreen
+import com.lwmade.browser.ui.screens.HistoryScreen
+import com.lwmade.browser.ui.screens.PrivacyDashboardScreen
+import com.lwmade.browser.ui.screens.SettingsScreen
+import com.lwmade.browser.ui.screens.TabsScreen
+import com.lwmade.browser.ui.theme.LwmadeTheme
+import com.lwmade.browser.ui.viewmodel.BrowserViewModel
+
+/** Top-level destinations. Every entry renders a real, functional screen. */
+enum class Destination {
+    BROWSER, TABS, BOOKMARKS, HISTORY, DOWNLOADS, SETTINGS, PRIVACY, EXTENSIONS, ABOUT,
+}
+
+/**
+ * Root composable: theme from settings, manual destination routing
+ * (a full navigation library is unnecessary weight for eight screens),
+ * global snackbar for ViewModel messages, and download confirmation.
+ */
+@Composable
+fun BrowserApp(viewModel: BrowserViewModel) {
+    val settings by viewModel.settings.collectAsState()
+    val message by viewModel.message.collectAsState()
+    val pendingDownload by viewModel.pendingDownload.collectAsState()
+    var destination by remember { mutableStateOf(Destination.BROWSER) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(message) {
+        message?.let { text ->
+            snackbarHostState.showSnackbar(text)
+            viewModel.clearMessage()
+        }
+    }
+    LaunchedEffect(Unit) { viewModel.resumeWebViews() }
+
+    fun openBrowser() {
+        destination = Destination.BROWSER
+    }
+
+    LwmadeTheme(themeMode = settings.themeMode) {
+        BackHandler(enabled = destination != Destination.BROWSER) { openBrowser() }
+
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            modifier = Modifier.fillMaxSize(),
+        ) { padding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            ) {
+                when (destination) {
+                    Destination.BROWSER -> BrowserScreen(
+                        viewModel = viewModel,
+                        onOpenDestination = { destination = it },
+                    )
+                    Destination.TABS -> TabsScreen(
+                        viewModel = viewModel,
+                        onDone = { openBrowser() },
+                        onOpenDestination = { destination = it },
+                    )
+                    Destination.BOOKMARKS -> BookmarksScreen(
+                        viewModel = viewModel,
+                        onBack = { openBrowser() },
+                    )
+                    Destination.HISTORY -> HistoryScreen(
+                        viewModel = viewModel,
+                        onBack = { openBrowser() },
+                    )
+                    Destination.DOWNLOADS -> DownloadsScreen(
+                        viewModel = viewModel,
+                        onBack = { openBrowser() },
+                    )
+                    Destination.SETTINGS -> SettingsScreen(
+                        viewModel = viewModel,
+                        onBack = { openBrowser() },
+                    )
+                    Destination.PRIVACY -> PrivacyDashboardScreen(
+                        viewModel = viewModel,
+                        onBack = { openBrowser() },
+                    )
+                    Destination.EXTENSIONS -> ExtensionsScreen(
+                        viewModel = viewModel,
+                        onBack = { openBrowser() },
+                        onOpenPrivacy = { destination = Destination.PRIVACY },
+                    )
+                    Destination.ABOUT -> AboutScreen(onBack = { openBrowser() })
+                }
+            }
+        }
+
+        pendingDownload?.let { pending ->
+            val host = com.lwmade.browser.privacy.UrlUtils.hostOf(pending.url) ?: pending.url
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { viewModel.cancelPendingDownload() },
+                title = { androidx.compose.material3.Text("Start download?") },
+                text = {
+                    androidx.compose.material3.Text(
+                        "Download from $host?\n${pending.mimeType ?: "Unknown type"}" +
+                            if (pending.contentLength > 0) " · ${pending.contentLength} bytes" else "",
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { viewModel.confirmPendingDownload() }) {
+                        androidx.compose.material3.Text("Download")
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { viewModel.cancelPendingDownload() }) {
+                        androidx.compose.material3.Text("Cancel")
+                    }
+                },
+            )
+        }
+    }
+}

@@ -1,0 +1,24 @@
+[package]
+name = "lwmade-core"
+version = "0.1.0"
+edition = "2021"
+description = "Native filter engine for LWMade Browser (EasyList-style network rules over JNI)."
+license = "GPL-3.0-only"
+repository = "https://github.com/kilkproduct/LWMade-Browser"
+
+[lib]
+# cdylib: loaded by Android via System.loadLibrary("lwmade_core").
+# staticlib/rlib: used by `cargo test` and future desktop targets.
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+# JNI bindings: the Kotlin/Rust boundary (see docs/adr/0003-jni-boundary.md).
+jni = "0.21"
+# Regex rules in filter lists are written in a PCRE-like syntax. The `regex`
+# crate covers the overwhelming majority of them; look-around constructs are
+# rejected at parse time and counted as unsupported instead of failing.
+regex = "1"
+
+[profile.release]
+strip = true
+opt-level = "s"

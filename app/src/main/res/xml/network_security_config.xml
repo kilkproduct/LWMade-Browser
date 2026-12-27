@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- No cleartext HTTP anywhere (user-typed http:// page loads are the
+         WebView's business, not this app's own sockets; the app itself
+         only fetches https filter lists). Certificate validation is the
+         platform default everywhere; no custom trust managers exist. -->
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

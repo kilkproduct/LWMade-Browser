@@ -1,0 +1,147 @@
+package com.lwmade.browser.ui.screens
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.lwmade.browser.privacy.UrlUtils
+import com.lwmade.browser.ui.viewmodel.BrowserViewModel
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun HistoryScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
+    val entries by viewModel.historyEntries.collectAsState()
+    var query by remember { mutableStateOf("") }
+    var confirmClear by remember { mutableStateOf(false) }
+
+    LaunchedEffect(query) {
+        delay(250)
+        viewModel.refreshHistory(query)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        ScreenHeader(
+            title = "History",
+            onBack = onBack,
+            action = {
+                if (entries.isNotEmpty()) {
+                    IconButton(onClick = { confirmClear = true }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Clear all history")
+                    }
+                }
+            },
+        )
+
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            placeholder = { Text("Search history") },
+            singleLine = true,
+        )
+
+        if (entries.isEmpty()) {
+            EmptyState(
+                icon = { Icon(Icons.Default.History, contentDescription = null) },
+                title = if (query.isBlank()) "No history yet" else "No matches",
+                body = if (query.isBlank()) {
+                    "Pages you visit in normal tabs appear here. Private tabs are never recorded."
+                } else {
+                    "Nothing matches \"$query\"."
+                },
+            )
+            return
+        }
+
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            items(entries, key = { it.id }) { entry ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            viewModel.loadUrlInTab(
+                                viewModel.activeTab?.id ?: viewModel.newTab().id,
+                                entry.url,
+                            )
+                            onBack()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            entry.title.ifBlank { UrlUtils.displayUrl(entry.url) },
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            UrlUtils.displayUrl(entry.url),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            DATE_FORMAT.format(Date(entry.visitedAtEpochMs)),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { viewModel.deleteHistoryEntry(entry) }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete history entry")
+                    }
+                }
+            }
+        }
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear all history?") },
+            text = { Text("Every visited page in normal tabs will be deleted. Bookmarks are not affected.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    viewModel.clearHistory()
+                }) { Text("Clear history") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
+            },
+        )
+    }
+}
+
+private val DATE_FORMAT = SimpleDateFormat("MMM d, yyyy · HH:mm", Locale.getDefault())

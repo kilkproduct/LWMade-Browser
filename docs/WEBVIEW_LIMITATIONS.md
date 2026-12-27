@@ -1,0 +1,41 @@
+# WebView limitations (blocking & fingerprinting)
+
+Android System WebView is a renderer with a narrow control surface, not a Chromium fork. This document records exactly where that surface ends, so no coverage claim exceeds reality. The in-app privacy dashboard and PRIVACY.md summarise the same facts.
+
+## Request interception (`shouldInterceptRequest`)
+
+What we hook: `WebViewClient.shouldInterceptRequest(WebView, WebResourceRequest)` (API 21+; app minSdk 26). For http/https/ws/wss URLs we classify (Rust engine) and may substitute an empty response.
+
+| Traffic kind | Intercepted? | Notes |
+|---|---|---|
+| Subresource loads (script/img/css/xhr/media) issued by the page | ✅ Yes (build-dependent completeness) | Shown as blocked in dashboard |
+| Main-frame navigation | ⚠️ Partial | Returning a response yields a blank page; we still classify it (document-type rules/exceptions apply) |
+| Redirect chains | ⚠️ Each hop re-enters interception | Intermediate redirect targets are classified independently; a blocked redirect target produces an empty response rather than a clean navigation abort |
+| POST requests | ⚠️ Body not readable | URL/headers visible; body is never inspected or modified. Blocking a POST returns empty 200 — servers may misbehave; lists are the user's choice |
+| Service-worker initiated requests | ❌ No | Service workers run outside the WebViewClient interception path on current providers; their fetches bypass us |
+| Cached resources | ❌ No | If the provider serves from cache without a network request, interception may not fire. Hard to force-flush per request without breaking cache semantics |
+| WebSockets | ⚠️ Build-dependent | Handshake is a network request and *may* pass interception on some provider versions; the socket stream itself never does. `$websocket` rules therefore match only where the handshake is visible |
+| Native/other-app requests | ❌ No | Only this WebView's page loads are visible |
+| `data:` / `blob:` / `about:` URLs | ❌ Not classified | Pass through by design (not network requests) |
+
+**No percentage coverage is claimed.** Measure on your device with the dashboard counters + a test page (e.g. block `||doubleclick.net^` from EasyList and visit a page that loads it).
+
+## Cosmetic filtering
+
+`##` / `#@#` / `#$#` rules are parsed and counted (dashboard/engine stats) but **not applied**. Applying them requires injecting CSS/JS per page (e.g. `evaluateJavascript` inserting a `<style>`), which would (a) run page-privileged script on every site, contradicting the no-injection stance for *our* code, and (b) flash unhidden content. Brave/uBO do this inside Chromium where it is safe; WebView offers no author-stylesheet API. Network blocking is the milestone-1 mechanism; cosmetic support is future work behind an explicit design review.
+
+## Request-type fidelity
+
+WebView does not report Chromium-style request types. `ResourceTypeInference` combines scheme, main-frame flag, `X-Requested-With`, `Accept`, and URL extension. Consequences: `$script`/`$image` rules are approximate (a script served as `text/plain` with no `.js` suffix and a generic Accept header classifies as OTHER and will not match a script-only rule). This is a known coverage gap, listed in PRIVACY.md.
+
+## Anti-fingerprinting surface
+
+Supported-API defenses only (see PRIVACY.md table): third-party cookie blocking, geolocation setting, permission denial. **Unsupported** (no API): canvas/WebGL/audio perturbation (Brave farbling is Chromium-renderer surgery — not portable), screen/DPR/hardware metrics overrides, timezone/locale override, UA reduction (kept default intentionally). WebRTC IP exposure is provider-dependent. Any future defense must name the exact WebView API used; "inject JS to lie" proposals are rejected by policy.
+
+## Extensions on WebView
+
+No extension runtime exists (see EXTENSIONS.md): no background execution, no `chrome.webRequest`, no isolated worlds, no browser-action surfaces beyond a stub host interface. The capability layer is honest scaffolding, not emulation.
+
+## What would change these limits
+
+Compiling/forking Chromium or shipping a custom engine — explicitly out of scope for this project (spec §2/§17). Within WebView, remaining levers are what the code already uses, plus (future) adblock-rust for matching quality (ADR-0002), which does not change interception coverage — it improves rule fidelity where interception fires.
