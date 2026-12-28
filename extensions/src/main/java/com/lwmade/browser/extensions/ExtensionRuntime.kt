@@ -97,6 +97,9 @@ class ExtensionRuntime(
     @Volatile private var installed: InstalledExtension? = null
     @Volatile private var extDir: File? = null
     @Volatile private var bgWebView: WebView? = null
+    @Volatile private var engineDiag: String = "pending"
+    @Volatile private var engineDiagAtMs: Long = 0L
+    private val engineDiagInFlight = AtomicBoolean(false)
     @Volatile private var manifestJson: JSONObject? = null
     @Volatile private var messagesJson: JSONObject? = null
 
@@ -225,9 +228,10 @@ class ExtensionRuntime(
                 val selfieLen = snap.opt("selfie")?.toString()?.length ?: -1
                 "storeN=${snap.length()} lists=$counts selfieLen=$selfieLen"
             }.getOrDefault("storeInfo=unavailable")
+            refreshEngineDiag()
             return "running=${running.get()} ready=$bgReady extDir=${extDir != null} " +
                 "storageListener=$storageListenerActive startedAtMs=$startedAtMs " +
-                "lastError=${lastBootError ?: "none"} $storeInfo"
+                "lastError=${lastBootError ?: "none"} $storeInfo engDiag=${engineDiag}
         }
 
     // =========================================================================
@@ -800,6 +804,42 @@ class ExtensionRuntime(
                 webView.evaluateJavascript(script) { value ->
                     parseWebRequestResult(value)
                 }
+            }
+        }
+    }
+
+    /**
+     * Diagnostic: ask the live uBO engine (via dynamic import of the same
+     * module URL the bg page loaded, hence the same singleton) to match a
+     * known-bad URL as several resource types. Separates engine-level
+     * matching from the traffic/page-store path above it. Result is cached
+     * and surfaced via [debugStatus]; refreshed at most every few seconds.
+     */
+    private fun refreshEngineDiag() {
+        if (!running.get()) return
+        val webView = bgWebView ?: return
+        if (webView in retiredWebViews) return
+        val now = System.currentTimeMillis()
+        if (now - engineDiagAtMs < ENGINE_DIAG_INTERVAL_MS) return
+        engineDiagAtMs = now
+        if (!engineDiagInFlight.compareAndSet(false, true)) return
+        mainHandler.post {
+            if (webView in retiredWebViews || bgWebView !== webView) {
+                engineDiagInFlight.set(false)
+                return@post
+            }
+            runCatching {
+                webView.evaluateJavascript(ENGINE_DIAG_KICK) {
+                    webView.evaluateJavascript("(window.__lwmadeDiag || '')") { value ->
+                        engineDiagInFlight.set(false)
+                        val decoded = runCatching {
+                            JSONObject("{\"v\":" + (value ?: "null") + "}").optString("v", "")
+                        }.getOrDefault("")
+                        if (decoded.isNotEmpty()) engineDiag = decoded.take(400)
+                    }
+                }
+            }.onFailure {
+                engineDiagInFlight.set(false)
             }
         }
     }
@@ -1771,6 +1811,38 @@ class ExtensionRuntime(
         private const val DECISION_TIMEOUT_MS = 500L
         private const val SUSPEND_WINDOW_MS = 20_000L
         private const val READY_PROBE_INTERVAL_MS = 500L
+        private const val ENGINE_DIAG_INTERVAL_MS = 2_500L
+
+        // Kicks an async engine probe in the bg page; the result lands on
+        // window.__lwmadeDiag and is read back by refreshEngineDiag().
+        private val ENGINE_DIAG_KICK = """
+            (function(){
+              var run=function(){
+                return import('./js/static-net-filtering.js').then(function(m){
+                  var snfe=m.default;
+                  return import('./js/filtering-context.js').then(function(fm){
+                    var FC=fm.FilteringContext;
+                    var U='https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js';
+                    function probe(type,mods){
+                      try{
+                        var f=new FC();
+                        f.setDocOriginFromURL('https://example.com/');
+                        f.setType(type);
+                        f.setURL(U);
+                        var r=(mods===undefined)?snfe.matchRequest(f):snfe.matchRequest(f,mods);
+                        var ld='';
+                        if(r!==0){ try{ ld=snfe.toLogData().raw||''; }catch(e){} }
+                        return r+(ld?':'+ld.slice(0,50):'');
+                      }catch(e){ return 'ERR:'+String(e&&e.message||e).slice(0,40); }
+                    }
+                    window.__lwmadeDiag='script='+probe('script')+' other='+probe('other')+' docExact='+probe('main_frame',3)+' noType3='+probe('no_type',3)+' notReady='+snfe.notReady+' buckets='+(snfe.bitsToBucket?snfe.bitsToBucket.size:'?')+' canWASM='+(window.vAPI?String(window.vAPI.canWASM):'?')+' uaChrome='+(/Chrome\//.test(navigator.userAgent)?'1':'0');
+                  });
+                });
+              };
+              run().catch(function(e){ window.__lwmadeDiag='err='+String(e&&e.message||e).slice(0,150); });
+              return 'kicked';
+            })()
+        """.trimIndent()
 
         private val CONTENT_ORIGIN_RULES = setOf("http://*/*", "https://*/*")
 
