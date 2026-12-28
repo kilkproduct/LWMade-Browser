@@ -29,7 +29,7 @@ class RustFilterEngineInstrumentedTest {
                 assertFalse(engine.isAvailable)
                 return
             }
-            val stats = engine.loadRules("||ads.example.com^\n@@||ads.example.com^$document\n")
+            val stats = engine.loadRules("||ads.example.com^\n@@||ads.example.com^${'$'}document\n")
             assertEquals(1, stats.blockingRules)
             assertEquals(1, stats.exceptionRules)
             assertEquals(2, engine.ruleCount())
