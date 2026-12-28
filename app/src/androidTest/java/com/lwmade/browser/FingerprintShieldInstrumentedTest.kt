@@ -92,7 +92,7 @@ class FingerprintShieldInstrumentedTest {
                 webView,
                 """
                 (function(){
-                  window.__lmRtc = { candidates: [], done: false, error: '', offerHasPrivate: false, candidatesHasPrivate: false, localDescHasPrivate: false, wrapped: false, blockedIce: -1, sanitizedIce: -1, candidateCount: -1, sample: '' };
+                  window.__lmRtc = { candidates: [], done: false, error: '', offerHasPrivate: false, candidatesHasPrivate: false, localDescHasPrivate: false, wrapped: false, blockedIce: -1, sanitizedIce: -1, candidateCount: -1, sample: '', rtcSeen: '', errCanvas: '', errWebgl: '', errRtc: '' };
                   var rePriv = /(^|\s)(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+)(\s|$)/;
                   try {
                     window.__lmRtc.wrapped = !!window.__lwmadeFpRtcPatched;
@@ -114,6 +114,10 @@ class FingerprintShieldInstrumentedTest {
                           window.__lmRtc.hasPrivate = priv || window.__lmRtc.localDescHasPrivate;
                           window.__lmRtc.blockedIce = window.__lwmadeFpBlockedIce || 0;
                           window.__lmRtc.sanitizedIce = window.__lwmadeFpSanitizedIce || 0;
+                          window.__lmRtc.rtcSeen = window.__lwmadeFpRtcSeen || '';
+                          window.__lmRtc.errCanvas = window.__lwmadeFpErrCanvas || '';
+                          window.__lmRtc.errWebgl = window.__lwmadeFpErrWebgl || '';
+                          window.__lmRtc.errRtc = window.__lwmadeFpErrRtc || '';
                           window.__lmRtc.candidateCount = window.__lmRtc.candidates.length;
                           window.__lmRtc.sample = (window.__lmRtc.candidates[0] || '').substring(0, 120);
                           window.__lmRtc.done = true;
@@ -141,6 +145,8 @@ class FingerprintShieldInstrumentedTest {
             var diagWrapped = false
             var diagBlockedIce = -1
             var diagSanitizedIce = -1
+            var diagRtcSeen = ""
+            var diagErr = ""
             var diagCandidateCount = -1
             var diagSample = ""
             val deadline = System.currentTimeMillis() + 30_000
@@ -148,7 +154,7 @@ class FingerprintShieldInstrumentedTest {
                 Thread.sleep(500)
                 val poll = evalOnMain(
                     webView,
-                    "JSON.stringify({done: window.__lmRtc.done, hasPrivate: !!window.__lmRtc.hasPrivate, offerHasPrivate: !!window.__lmRtc.offerHasPrivate, candidatesHasPrivate: !!window.__lmRtc.candidatesHasPrivate, localDescHasPrivate: !!window.__lmRtc.localDescHasPrivate, wrapped: !!window.__lmRtc.wrapped, blockedIce: window.__lmRtc.blockedIce, sanitizedIce: window.__lmRtc.sanitizedIce, candidateCount: window.__lmRtc.candidateCount, sample: window.__lmRtc.sample, error: window.__lmRtc.error || ''})",
+                    "JSON.stringify({done: window.__lmRtc.done, hasPrivate: !!window.__lmRtc.hasPrivate, offerHasPrivate: !!window.__lmRtc.offerHasPrivate, candidatesHasPrivate: !!window.__lmRtc.candidatesHasPrivate, localDescHasPrivate: !!window.__lmRtc.localDescHasPrivate, wrapped: !!window.__lmRtc.wrapped, blockedIce: window.__lmRtc.blockedIce, sanitizedIce: window.__lmRtc.sanitizedIce, rtcSeen: window.__lmRtc.rtcSeen, errCanvas: window.__lmRtc.errCanvas, errWebgl: window.__lmRtc.errWebgl, errRtc: window.__lmRtc.errRtc, candidateCount: window.__lmRtc.candidateCount, sample: window.__lmRtc.sample, error: window.__lmRtc.error || ''})",
                 )
                 val obj = JSONObject(poll ?: "{}")
                 done = obj.optBoolean("done")
@@ -159,6 +165,8 @@ class FingerprintShieldInstrumentedTest {
                 diagWrapped = obj.optBoolean("wrapped")
                 diagBlockedIce = obj.optInt("blockedIce", -1)
                 diagSanitizedIce = obj.optInt("sanitizedIce", -1)
+                diagRtcSeen = obj.optString("rtcSeen")
+                diagErr = "canvas=" + obj.optString("errCanvas") + " webgl=" + obj.optString("errWebgl") + " rtc=" + obj.optString("errRtc")
                 diagCandidateCount = obj.optInt("candidateCount", -1)
                 diagSample = obj.optString("sample")
                 if (done) {
@@ -168,7 +176,7 @@ class FingerprintShieldInstrumentedTest {
             assertTrue("rtc gathering should finish", done)
             assertFalse(
                 "private ICE candidates must be filtered from icecandidate events " +
-                    "(wrapped=$diagWrapped blockedIce=$diagBlockedIce sanitizedIce=$diagSanitizedIce " +
+                    "(wrapped=$diagWrapped blockedIce=$diagBlockedIce sanitizedIce=$diagSanitizedIce rtcSeen=$diagRtcSeen err=$diagErr " +
                     "count=$diagCandidateCount sample=$diagSample)",
                 candidatesHasPrivate,
             )

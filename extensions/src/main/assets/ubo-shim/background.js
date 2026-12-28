@@ -13,6 +13,7 @@
 'use strict';
 if (window.__lwmadeShimInstalled) { return; }
 window.__lwmadeShimInstalled = true;
+console.warn('[lwmade] shim installed');
 
 var cfg = window.__lwmadeConfig || {};
 var ORIGIN = cfg.origin || 'https://lwmade.ubo';
@@ -58,6 +59,9 @@ function makeEvent(name) {
     var ev = {
         addListener: function (fn) {
             if (typeof fn === 'function' && listeners.indexOf(fn) === -1) { listeners.push(fn); }
+            if (name.indexOf('tabs.') === 0 || name.indexOf('webNavigation.') === 0) {
+                console.warn('[lwmade] listen ' + name + ' count=' + listeners.length);
+            }
         },
         removeListener: function (fn) {
             var i = listeners.indexOf(fn);

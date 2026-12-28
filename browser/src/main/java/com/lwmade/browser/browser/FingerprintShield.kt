@@ -89,6 +89,7 @@ object FingerprintShield {
       }
     }
 
+    try {
     // ---- Canvas 2D readbacks ---------------------------------------------
     if (window.CanvasRenderingContext2D && CanvasRenderingContext2D.prototype.getImageData) {
       var origGetImageData = CanvasRenderingContext2D.prototype.getImageData;
@@ -134,6 +135,8 @@ object FingerprintShield {
       }
     }
 
+    } catch (e) { window.__lwmadeFpErrCanvas = String(e && e.message || e); }
+    try {
     // ---- WebGL readPixels --------------------------------------------------
     function patchReadPixels(proto) {
       try {
@@ -166,6 +169,7 @@ object FingerprintShield {
     if (window.WebGLRenderingContext) { patchReadPixels(WebGLRenderingContext.prototype); }
     if (window.WebGL2RenderingContext) { patchReadPixels(WebGL2RenderingContext.prototype); }
 
+    } catch (e) { window.__lwmadeFpErrWebgl = String(e && e.message || e); }
     // ---- WebRTC private-address filtering ----------------------------------
     function isPrivateIpv4(ip) {
       var p = ip.split('.');
@@ -229,6 +233,10 @@ object FingerprintShield {
       return true;
     }
 
+    function installRtcShield() {
+      if (window.__lwmadeFpRtcPatched) { return; }
+      try {
+        window.__lwmadeFpRtcSeen = typeof window.RTCPeerConnection;
     var OrigPC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
     if (OrigPC) {
       // NOTE: replacing window.RTCPeerConnection does not reliably stick in
@@ -458,6 +466,11 @@ object FingerprintShield {
       } catch (e) {}
       window.__lwmadeFpRtcPatched = replaced || protoPatched;
     }
+      } catch (e) { window.__lwmadeFpErrRtc = String(e && e.message || e); }
+    }
+    installRtcShield();
+    try { if (!window.__lwmadeFpRtcPatched && window.addEventListener) { window.addEventListener('load', installRtcShield); } } catch (e) {}
+
   } catch (e) { /* never break the page for a privacy patch */ }
 })();
 """
