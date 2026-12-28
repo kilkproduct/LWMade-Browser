@@ -273,6 +273,10 @@ class BrowserViewModel(
                 }
             }
 
+            override fun onRenderProcessGone() {
+                handleRenderProcessGone(tabId)
+            }
+
             override fun onExternalScheme(uri: Uri): Boolean {
                 return try {
                     val intent = Intent(Intent.ACTION_VIEW, uri).apply {
@@ -314,6 +318,22 @@ class BrowserViewModel(
 
         return LwmadeWebViewClient(deps.filterEngine, { privacyConfig() }, viewCallbacks) to
             LwmadeWebChromeClient(chromeCallbacks)
+    }
+
+    /**
+     * The tab's renderer process died (OOM/crash on a heavy page). Destroy
+     * the dead WebView and bump the web-view generation so the host creates
+     * a fresh one and reloads the current URL, instead of the process
+     * being killed with the renderer.
+     */
+    private fun handleRenderProcessGone(tabId: String) {
+        val url = tabs.value.firstOrNull { it.id == tabId }?.url.orEmpty()
+        pool.destroy(tabId)
+        defaultUserAgents.remove(tabId)
+        if (url.isNotBlank()) pendingNavigations[tabId] = url
+        tabManager.updateTab(tabId) {
+            it.copy(webViewGeneration = it.webViewGeneration + 1, loading = false)
+        }
     }
 
     fun hideFullscreen() {

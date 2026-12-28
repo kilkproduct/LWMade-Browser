@@ -38,7 +38,9 @@ class NavigationSmokeTest {
     }
 
     private fun submitOmniboxText(text: String) {
-        composeRule.onNodeWithText("Search or enter address").assertIsDisplayed()
+        composeRule.waitUntil(timeoutMillis = 15_000) {
+            textDisplayed("Search or enter address")
+        }
         composeRule.onNode(hasSetTextAction()).performTextInput(text)
         composeRule.onNode(hasSetTextAction()).performImeAction()
     }

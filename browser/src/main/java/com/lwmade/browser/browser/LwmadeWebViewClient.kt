@@ -26,6 +26,8 @@ interface WebViewClientCallbacks {
     fun onReceivedHttpError(url: String, statusCode: Int, isMainFrame: Boolean) {}
     /** @return true if the scheme was handed off (tel:, mailto:, …). */
     fun onExternalScheme(uri: Uri): Boolean
+    /** The WebView renderer process died; the tab's WebView must be recreated. */
+    fun onRenderProcessGone() {}
 }
 
 /**
@@ -43,6 +45,19 @@ class LwmadeWebViewClient(
     private val callbacks: WebViewClientCallbacks,
 ) : WebViewClient() {
 
+    /**
+     * URL of the page currently being shown by this tab, learned on the UI
+     * thread (navigation callbacks). [shouldInterceptRequest] runs on a
+     * WebView binder thread where calling any WebView method (including
+     * `view.url`) throws RuntimeException ("A WebView method was called on
+     * thread ... All WebView methods must be called on the same thread"),
+     * which used to crash the app on the first network request of every
+     * page load once the native engine was present. Reading this volatile
+     * field instead is thread-safe and needs no WebView call.
+     */
+    @Volatile
+    private var currentPageUrl: String = ""
+
     @Suppress("DEPRECATION") // pre-API-21 overload; our minSdk is 26, kept for completeness
     override fun shouldInterceptRequest(view: WebView, url: String?): WebResourceResponse? = null
 
@@ -55,7 +70,10 @@ class LwmadeWebViewClient(
         val config = configProvider()
         if (!config.blockingEnabled || !filterEngine.isAvailable) return null
 
-        val sourceUrl = view.url ?: ""
+        // Never touch `view` here: this runs on a binder thread (see above).
+        // Main-frame requests are first-party by definition; subresources are
+        // classified against the last page URL reported on the UI thread.
+        val sourceUrl = if (request.isForMainFrame) url else currentPageUrl
         val type = if (scheme == "ws" || scheme == "wss") {
             com.lwmade.browser.privacy.ResourceType.WEBSOCKET
         } else {
@@ -77,6 +95,7 @@ class LwmadeWebViewClient(
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val uri = request.url ?: return true
+        if (UrlUtils.isHttpOrHttps(uri.toString())) currentPageUrl = uri.toString()
         return handleNavigation(uri)
     }
 
@@ -100,7 +119,20 @@ class LwmadeWebViewClient(
     }
 
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-        if (url != null && UrlUtils.isHttpOrHttps(url)) callbacks.onPageStarted(url)
+        if (url != null && UrlUtils.isHttpOrHttps(url)) {
+            currentPageUrl = url
+            callbacks.onPageStarted(url)
+        }
+    }
+
+    override fun onRenderProcessGone(
+        view: WebView,
+        detail: android.webkit.RenderProcessGoneDetail,
+    ): Boolean {
+        // Handle it (return true) so the app process is not killed with the
+        // renderer; the callback recreates this tab's WebView.
+        callbacks.onRenderProcessGone()
+        return true
     }
 
     override fun onPageFinished(view: WebView, url: String?) {
@@ -111,6 +143,7 @@ class LwmadeWebViewClient(
 
     override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
         if (url != null && UrlUtils.isHttpOrHttps(url)) {
+            currentPageUrl = url
             callbacks.onVisitedHistory(url, isReload)
         }
     }

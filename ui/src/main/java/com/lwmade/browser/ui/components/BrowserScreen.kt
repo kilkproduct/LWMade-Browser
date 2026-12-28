@@ -148,7 +148,7 @@ private fun WebViewHost(viewModel: BrowserViewModel, tab: TabState) {
     // still-loading page does not flash a stark white slab in dark mode.
     val surfaceColor = MaterialTheme.colorScheme.surface.toArgb()
 
-    LaunchedEffect(tab.id) {
+    LaunchedEffect(tab.id, tab.webViewGeneration) {
         // Attach download listener + run any navigation queued before the
         // WebView existed (e.g. restore / open-bookmark on a fresh tab).
         val webView = viewModel.webViewFor(tab.id)
