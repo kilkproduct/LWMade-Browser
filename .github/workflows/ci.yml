@@ -8,29 +8,12 @@ jobs:
   rust-tests:
     name: Rust unit + integration tests
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      issues: write
     steps:
       - uses: actions/checkout@v5
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
       - name: cargo test (rust-core)
-        id: cargo-test
-        run: |
-          status=0
-          cargo test --manifest-path rust-core/Cargo.toml > cargo-test.log 2>&1 || status=$?
-          tail -40 cargo-test.log
-          exit "$status"
-      # Temporary diagnostic (remove once green): run logs may not be
-      # reachable from every environment, so file the error tail as an issue.
-      - name: Report cargo failure (diagnostic)
-        if: failure() && steps.cargo-test.outcome == 'failure'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          { echo "cargo error lines:"; grep -E '^error' cargo-test.log | head -10 || true; echo; echo "Log tail:"; tail -60 cargo-test.log; } > /tmp/report.md
-          gh issue create --title "CI diagnostic: cargo test failure (run ${{ github.run_id }})" --body-file /tmp/report.md || true
+        run: cargo test --manifest-path rust-core/Cargo.toml
       - name: Mirror harness (supplementary, toolchain-free environments)
         run: python3 tools/verify_filter_logic.py
 
@@ -38,9 +21,6 @@ jobs:
     name: Kotlin unit tests + debug APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    permissions:
-      contents: read
-      issues: write
     steps:
       - uses: actions/checkout@v5
       - name: Set up JDK 17
@@ -66,20 +46,7 @@ jobs:
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - name: Unit tests (all modules)
-        id: unit-tests
-        run: |
-          status=0
-          ./gradlew testDebugUnitTest --stacktrace > gradle-test.log 2>&1 || status=$?
-          tail -40 gradle-test.log
-          exit "$status"
-      # Temporary diagnostic (remove once green): see rust-tests job.
-      - name: Report unit test failure (diagnostic)
-        if: failure() && steps.unit-tests.outcome == 'failure'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          { echo "Kotlin errors:"; grep -E '^e: ' gradle-test.log | head -30 || true; echo; echo "Log tail:"; tail -40 gradle-test.log; } > /tmp/report.md
-          gh issue create --title "CI diagnostic: unit tests failure (run ${{ github.run_id }})" --body-file /tmp/report.md || true
+        run: ./gradlew testDebugUnitTest --stacktrace
       - name: Assemble debug APK (Rust engine absent -> reported unavailable in-app)
         run: ./gradlew :app:assembleDebug --stacktrace
 
@@ -87,9 +54,6 @@ jobs:
     name: Rust Android build (arm64-v8a)
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    permissions:
-      contents: read
-      issues: write
     steps:
       - uses: actions/checkout@v5
       - name: Install Rust (stable) + Android target
@@ -114,23 +78,11 @@ jobs:
           sdkmanager "ndk;27.0.12077973"
           cargo install cargo-ndk
       - name: Build liblwmade_core.so for arm64-v8a
-        id: cargo-ndk-build
         run: |
           export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/27.0.12077973"
           export NDK_HOME="$ANDROID_NDK_HOME"
           mkdir -p app/src/main/jniLibs
-          status=0
-          (cd rust-core && cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release) > cargo-ndk.log 2>&1 || status=$?
-          tail -40 cargo-ndk.log
-          if [ "$status" -eq 0 ]; then
-            find app/src/main/jniLibs -name 'liblwmade_core.so' -print
-          fi
-          exit "$status"
-      # Temporary diagnostic (remove once green): see rust-tests job.
-      - name: Report cargo-ndk failure (diagnostic)
-        if: failure() && steps.cargo-ndk-build.outcome == 'failure'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          { echo "cargo-ndk output:"; cat cargo-ndk.log; } > /tmp/report.md
-          gh issue create --title "CI diagnostic: cargo-ndk build failure (run ${{ github.run_id }})" --body-file /tmp/report.md || true
+          cd rust-core
+          cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release
+          cd ..
+          find app/src/main/jniLibs -name 'liblwmade_core.so' -print

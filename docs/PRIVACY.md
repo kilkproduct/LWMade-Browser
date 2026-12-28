@@ -90,4 +90,4 @@ Filter lists themselves (EasyList etc.) are community data fetched from their pu
 
 ## Verification status
 
-- Executed in the authoring environment: the Python mirror of the Rust matcher (51/51 vectors, `tools/verify_filter_logic.py`) and static audits (manifest permission test logic, source inspection). Rust `cargo test`, Gradle unit tests and instrumented tests are **written and CI-wired but were not executable in the toolchain-less authoring sandbox**; run them per [TESTING.md](TESTING.md) before quoting results. Nothing in this document claims a test passed that did not run.
+- Executed in the authoring environment: the Python mirror of the Rust matcher (51/51 vectors, `tools/verify_filter_logic.py`) and static audits (manifest permission test logic, source inspection). Rust `cargo test` and the Gradle JVM unit tests are **written and CI-wired, and passed in CI run 52253957983 (2026-12-28)**; instrumented tests still await a device run. See [TESTING.md](TESTING.md). Nothing in this document claims a test passed that did not run.

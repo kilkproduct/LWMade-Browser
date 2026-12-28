@@ -26,7 +26,7 @@ The 0.1.0 authoring environment had **no JDK, no Android SDK, and no Rust toolch
 - `python3 tools/verify_filter_logic.py` — a line-by-line Python port of the matcher/engine algorithm with the same vectors as the Rust tests: **51 passed, 0 failed** (it caught and fixed one real bug during development: `host_of("about:blank")`).
 - Static validation: TOML well-formedness (`Cargo.toml`, version catalog), XML well-formedness (16 files), source review passes.
 
-The mirror harness is a development aid for toolchain-less environments. Passing it does **not** mean `cargo test` passed — Rust syntax/API errors (e.g. in `jni_bridge.rs`) can only be caught by compiling. CI (`.github/workflows/ci.yml`) runs the real suites on every push; the first green CI run after importing this tree is the first moment any suite may be described as passing. Instrumented results additionally await a device run.
+The mirror harness is a development aid for toolchain-less environments. Passing it does **not** mean `cargo test` passed — Rust syntax/API errors (e.g. in `jni_bridge.rs`) can only be caught by compiling. CI (`.github/workflows/ci.yml`) runs the real suites on every push. Run 52253957983 (2026-12-28) was the first fully green run: `cargo test` (unit + integration), all-module JVM unit tests (`testDebugUnitTest`), `:app:assembleDebug` and the cargo-ndk arm64-v8a build all passed. Instrumented results additionally await a device run.
 
 ## Writing tests
 
