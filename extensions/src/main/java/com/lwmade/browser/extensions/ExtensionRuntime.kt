@@ -189,11 +189,21 @@ class ExtensionRuntime(
         },
     )
     private val requestSeq = AtomicLong(0)
+    private val lastReadyProbeMs = AtomicLong(0)
 
     val isRunning: Boolean get() = running.get()
 
-    /** True once uBO's background page has registered its request listener. */
-    val isReady: Boolean get() = bgReady
+    /**
+     * True once uBO's background page has registered its request listener.
+     * Polling this also drives the throttled readiness probe (see
+     * [maybeProbeBackgroundReady]), so readiness can latch without the
+     * blocking path having run first.
+     */
+    val isReady: Boolean
+        get() {
+            maybeProbeBackgroundReady()
+            return bgReady
+        }
 
     /** Compact boot-state summary for tests/diagnostics (no user data). */
     val debugStatus: String
@@ -613,6 +623,10 @@ class ExtensionRuntime(
             // Mirror uBO's own suspend behavior until its listener registers:
             // hold subresources, let the main frame through. Fail open after
             // the startup window so a dead background page can't brick browsing.
+            // Drive the readiness probe too: without it, bgReady could never
+            // latch from this path (evaluation below requires bgReady), and
+            // uBO verdicts would never be consulted during browsing.
+            maybeProbeBackgroundReady()
             val withinWindow = System.currentTimeMillis() - startedAtMs < SUSPEND_WINDOW_MS
             return withinWindow && !isMainFrame
         }
@@ -678,6 +692,50 @@ class ExtensionRuntime(
                 obj.optBoolean("cancel")
             }
         }.getOrNull()
+    }
+
+    /**
+     * Establishes background readiness independently of [shouldBlock].
+     *
+     * `bgReady` is latched by [parseWebRequestResult] from a
+     * `__lwmadeWebRequest` evaluation, but the blocking path only
+     * evaluates while already ready — without this probe the flag could
+     * never flip: the page would be fully booted yet verdicts would
+     * never be consulted. Throttled to [READY_PROBE_INTERVAL_MS]; the
+     * probe's own cancel verdict is ignored, only readiness latches.
+     * Safe from any thread (including the binder thread): the actual
+     * evaluation is posted to the main thread, like every other
+     * host-to-page call.
+     */
+    private fun maybeProbeBackgroundReady() {
+        if (bgReady || !running.get()) return
+        val webView = bgWebView ?: return
+        if (webView in retiredWebViews) return
+        val now = System.currentTimeMillis()
+        val last = lastReadyProbeMs.get()
+        if (now - last < READY_PROBE_INTERVAL_MS) return
+        if (!lastReadyProbeMs.compareAndSet(last, now)) return
+        val details = JSONObject()
+            .put("requestId", "probe")
+            .put("url", "https://lwmade.probe/")
+            .put("method", "GET")
+            .put("frameId", 0)
+            .put("parentFrameId", -1)
+            .put("initiator", "")
+            .put("documentUrl", "https://lwmade.probe/")
+            .put("tabId", -1)
+            .put("type", "other")
+            .put("timeStamp", now)
+        val script = "window.__lwmadeWebRequest && window.__lwmadeWebRequest(" +
+            JSONObject.quote(details.toString()) + ")"
+        mainHandler.post {
+            if (webView in retiredWebViews || bgWebView !== webView) return@post
+            runCatching {
+                webView.evaluateJavascript(script) { value ->
+                    parseWebRequestResult(value)
+                }
+            }
+        }
     }
 
     private fun chromeTypeName(type: ResourceType, isMainFrame: Boolean): String = when (type) {
@@ -1626,6 +1684,7 @@ class ExtensionRuntime(
         private const val MAX_BG_RESTARTS = 3
         private const val DECISION_TIMEOUT_MS = 80L
         private const val SUSPEND_WINDOW_MS = 20_000L
+        private const val READY_PROBE_INTERVAL_MS = 500L
 
         private val CONTENT_ORIGIN_RULES = setOf("http://*/*", "https://*/*")
 

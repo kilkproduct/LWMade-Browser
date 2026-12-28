@@ -21,7 +21,10 @@ import com.lwmade.browser.privacy.PrivacyConfig
  *   are never modified, only readbacks.
  * - WebRTC private-address ICE candidates (host candidates carrying
  *   RFC1918/link-local/ULA addresses) are dropped from `icecandidate`
- *   events and local SDP, and redacted from `getStats()`. Public (srflx)
+ *   events, from `createOffer()`/`createAnswer()` SDP, from the
+ *   `localDescription` SDP a page reads back (gathering appends fresh
+ *   candidates there even when the initial SDP was filtered), and
+ *   redacted from `getStats()`. Public (srflx)
  *   and relay candidates pass through, so calls still work; a site can
  *   still learn the public IP during a call, which no browser-side setting
  *   can prevent without a relay.
@@ -203,6 +206,21 @@ object FingerprintShield {
       }
       return kept.join('\r\n');
     }
+    function filterSessionDescription(desc) {
+      if (!desc || typeof desc.sdp !== 'string') { return desc; }
+      var filtered = filterSdp(desc.sdp);
+      if (filtered === desc.sdp) { return desc; }
+      try {
+        if (typeof window.RTCSessionDescription === 'function') {
+          return new window.RTCSessionDescription({ type: desc.type, sdp: filtered });
+        }
+      } catch (e) {}
+      return {
+        type: desc.type,
+        sdp: filtered,
+        toJSON: function () { return { type: this.type, sdp: this.sdp }; }
+      };
+    }
     function candidateAllowed(ev) {
       try {
         var c = ev && ev.candidate;
@@ -281,6 +299,37 @@ object FingerprintShield {
             }
             return p;
           };
+        } catch (e) {}
+        try {
+          var origCreateOffer = pc.createOffer.bind(pc);
+          pc.createOffer = function () {
+            var p = origCreateOffer.apply(pc, arguments);
+            if (p && typeof p.then === 'function') {
+              return p.then(function (d) { return filterSessionDescription(d); });
+            }
+            return p;
+          };
+        } catch (e) {}
+        try {
+          var origCreateAnswer = pc.createAnswer.bind(pc);
+          pc.createAnswer = function () {
+            var p = origCreateAnswer.apply(pc, arguments);
+            if (p && typeof p.then === 'function') {
+              return p.then(function (d) { return filterSessionDescription(d); });
+            }
+            return p;
+          };
+        } catch (e) {}
+        try {
+          var ldDescriptor = Object.getOwnPropertyDescriptor(OrigPC.prototype, 'localDescription');
+          if (ldDescriptor && typeof ldDescriptor.get === 'function') {
+            var origLocalDescriptionGet = ldDescriptor.get;
+            Object.defineProperty(pc, 'localDescription', {
+              configurable: true,
+              enumerable: true,
+              get: function () { return filterSessionDescription(origLocalDescriptionGet.call(this)); }
+            });
+          }
         } catch (e) {}
       };
 

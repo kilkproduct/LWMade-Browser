@@ -92,7 +92,7 @@ class FingerprintShieldInstrumentedTest {
                 webView,
                 """
                 (function(){
-                  window.__lmRtc = { candidates: [], done: false, error: '' };
+                  window.__lmRtc = { candidates: [], done: false, error: '', offerHasPrivate: false, candidatesHasPrivate: false, localDescHasPrivate: false };
                   var rePriv = /(^|\s)(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+)(\s|$)/;
                   try {
                     var pc = new RTCPeerConnection({ iceServers: [] });
@@ -100,12 +100,17 @@ class FingerprintShieldInstrumentedTest {
                       if (e.candidate) { window.__lmRtc.candidates.push(e.candidate.candidate); }
                     };
                     pc.createDataChannel('probe');
-                    pc.createOffer().then(function (o) { return pc.setLocalDescription(o); })
+                    pc.createOffer().then(function (o) {
+                        window.__lmRtc.offerHasPrivate = rePriv.test(String(o.sdp || '').replace(/a=candidate:/g, ' '));
+                        return pc.setLocalDescription(o);
+                      })
                       .then(function () {
                         setTimeout(function () {
                           var priv = window.__lmRtc.candidates.some(function (c) { return rePriv.test(c); });
                           var sdp = (pc.localDescription && pc.localDescription.sdp) || '';
-                          window.__lmRtc.hasPrivate = priv || rePriv.test(sdp.replace(/a=candidate:/g, ' '));
+                          window.__lmRtc.candidatesHasPrivate = priv;
+                          window.__lmRtc.localDescHasPrivate = rePriv.test(sdp.replace(/a=candidate:/g, ' '));
+                          window.__lmRtc.hasPrivate = priv || window.__lmRtc.localDescHasPrivate;
                           window.__lmRtc.done = true;
                         }, 4000);
                       })
@@ -125,22 +130,40 @@ class FingerprintShieldInstrumentedTest {
 
             var done = false
             var hasPrivate = true
+            var offerHasPrivate = true
+            var candidatesHasPrivate = true
+            var localDescHasPrivate = true
             val deadline = System.currentTimeMillis() + 30_000
             while (!done && System.currentTimeMillis() < deadline) {
                 Thread.sleep(500)
                 val poll = evalOnMain(
                     webView,
-                    "JSON.stringify({done: window.__lmRtc.done, hasPrivate: !!window.__lmRtc.hasPrivate, error: window.__lmRtc.error || ''})",
+                    "JSON.stringify({done: window.__lmRtc.done, hasPrivate: !!window.__lmRtc.hasPrivate, offerHasPrivate: !!window.__lmRtc.offerHasPrivate, candidatesHasPrivate: !!window.__lmRtc.candidatesHasPrivate, localDescHasPrivate: !!window.__lmRtc.localDescHasPrivate, error: window.__lmRtc.error || ''})",
                 )
                 val obj = JSONObject(poll ?: "{}")
                 done = obj.optBoolean("done")
                 hasPrivate = obj.optBoolean("hasPrivate", true)
+                offerHasPrivate = obj.optBoolean("offerHasPrivate", true)
+                candidatesHasPrivate = obj.optBoolean("candidatesHasPrivate", true)
+                localDescHasPrivate = obj.optBoolean("localDescHasPrivate", true)
                 if (done) {
                     assertTrue("rtc error: ${obj.optString("error")}", obj.optString("error").isEmpty())
                 }
             }
             assertTrue("rtc gathering should finish", done)
+            assertFalse(
+                "private ICE candidates must be filtered from icecandidate events",
+                candidatesHasPrivate,
+            )
+            assertFalse(
+                "private ICE candidates must be filtered from localDescription SDP",
+                localDescHasPrivate,
+            )
             assertFalse("private ICE candidates must be filtered", hasPrivate)
+            assertFalse(
+                "private ICE candidates must be filtered from createOffer() SDP",
+                offerHasPrivate,
+            )
         } finally {
             instrumentation.runOnMainSync { runCatching { webView.destroy() } }
         }
