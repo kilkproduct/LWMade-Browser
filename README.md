@@ -56,3 +56,6 @@ This app contains no added analytics or telemetry tracking, no accounts and no c
 LWMade Browser is free software under the GNU General Public License version 3.0. See [LICENSE](LICENSE) for the full text. Third-party components, their licenses and credits are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 The Rust engine's interface follows the shape of Brave's adblock-rust API. That library is licensed under the Mozilla Public License 2.0 and is not included in this release. The reasoning is recorded in [docs/adr/0002-adblock-rust-evaluation.md](docs/adr/0002-adblock-rust-evaluation.md).
+
+---
+
