@@ -1,5 +1,6 @@
 <div align="center">
-# LWMade Browser
+  
+## LWMade Browser
 
 A lightweight Android Browser that is designed for privacy and daily use.
 <p></p>
