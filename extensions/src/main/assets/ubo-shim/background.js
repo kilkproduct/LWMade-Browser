@@ -422,22 +422,28 @@ function wrEvent(eventName) {
 
 // Synchronous decision entry point used by the host's interception path.
 // Returns a JSON string: {"ready":bool,"cancel":bool}
+function __lwmadeHostOf(u) {
+    try { return new URL(u).hostname || '?'; } catch (e) { return '?'; }
+}
+
 window.__lwmadeWebRequest = function (detailsJson) {
     var details;
     try { details = JSON.parse(detailsJson); } catch (e) { return '{"ready":false,"cancel":false}'; }
     var list = wrListeners.onBeforeRequest;
     if (list.length === 0) { return '{"ready":false,"cancel":false}'; }
     var cancel = false;
+    var results = [];
     for (var i = 0; i < list.length; i++) {
         if (!filtersMatch(list[i].filters, details)) { continue; }
         var result;
         try { result = list[i].fn(details); } catch (e) { console.error(e); result = undefined; }
+        results.push(result === undefined ? 'u' : (result && result.cancel === true ? 'C' : 'o'));
         if (result && result.cancel === true) { cancel = true; break; }
     }
     if (typeof window.__lwmadeVerdictLogCount !== 'number') { window.__lwmadeVerdictLogCount = 0; }
     if (window.__lwmadeVerdictLogCount < 8 || cancel) {
         window.__lwmadeVerdictLogCount++;
-        console.warn('[lwmade] verdict tabId=' + details.tabId + ' type=' + details.type + ' listeners=' + list.length + ' cancel=' + cancel);
+        console.warn('[lwmade] verdict tabId=' + details.tabId + ' type=' + details.type + ' listeners=' + list.length + ' results=' + results.join(',') + ' cancel=' + cancel + ' docHost=' + __lwmadeHostOf(details.documentUrl || '') + ' initHost=' + __lwmadeHostOf(details.initiator || ''));
     }
     return JSON.stringify({ ready: true, cancel: cancel });
 };
