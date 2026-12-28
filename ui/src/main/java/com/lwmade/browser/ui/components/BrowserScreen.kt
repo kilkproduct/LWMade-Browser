@@ -15,6 +15,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.semantics.semantics
+import com.lwmade.browser.ui.screens.EmptyState
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.ArrowForward
@@ -112,14 +120,34 @@ fun BrowserScreen(
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text("Couldn't load this page", style = MaterialTheme.typography.headlineSmall)
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .background(MaterialTheme.colorScheme.errorContainer, androidx.compose.foundation.shape.CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(32.dp),
+                        )
+                    }
+                    Text(
+                        "Couldn't load this page",
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.padding(top = 16.dp),
+                    )
                     Text(
                         loadError,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 12.dp),
                     )
-                    Button(onClick = { viewModel.reloadOrStop() }) {
+                    Button(
+                        onClick = { viewModel.reloadOrStop() },
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
                         Icon(
                             Icons.Default.Refresh,
                             contentDescription = null,
@@ -194,27 +222,27 @@ private fun WebViewHost(viewModel: BrowserViewModel, tab: TabState) {
 
 @Composable
 private fun EmptyTabsState(viewModel: BrowserViewModel) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text("No open tabs", style = MaterialTheme.typography.headlineSmall)
-        Text(
-            "Open a tab to start browsing. Nothing is recorded for private tabs.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(vertical = 12.dp),
-        )
-        Button(onClick = { viewModel.newTab(isPrivate = false) }) { Text("New tab") }
-        OutlinedButton(
-            onClick = { viewModel.newTab(isPrivate = true) },
-            modifier = Modifier.padding(top = 8.dp),
-        ) {
-            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
-            Text("New private tab")
-        }
-    }
+    EmptyState(
+        icon = { Icon(Icons.Default.List, contentDescription = null, modifier = Modifier.size(34.dp)) },
+        title = "No open tabs",
+        body = "Open a tab to start browsing. Nothing is recorded for private tabs.",
+        action = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Button(
+                    onClick = { viewModel.newTab(isPrivate = false) },
+                    shape = MaterialTheme.shapes.medium,
+                ) { Text("New tab") }
+                OutlinedButton(
+                    onClick = { viewModel.newTab(isPrivate = true) },
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.padding(top = 8.dp),
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
+                    Text("New private tab")
+                }
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -284,18 +312,25 @@ private fun BrowserToolbar(
                     )
                 }
                 if (tab.isPrivate) {
-                    Icon(
-                        Icons.Default.Lock,
-                        contentDescription = "Private tab",
-                        tint = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
-                    Text(
-                        "Private",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.padding(start = 4.dp),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .semantics(mergeDescendants = true) {},
+                    ) {
+                        Icon(
+                            Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            "Private",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
+                    }
                 }
             }
 
@@ -325,10 +360,12 @@ private fun BrowserToolbar(
                         fun close() { menuExpanded = false }
                         DropdownMenuItem(
                             text = { Text("New tab") },
+                            leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
                             onClick = { close(); viewModel.newTab(isPrivate = false) },
                         )
                         DropdownMenuItem(
                             text = { Text("New private tab") },
+                            leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
                             onClick = { close(); viewModel.newTab(isPrivate = true) },
                         )
                         DropdownMenuItem(
@@ -342,7 +379,13 @@ private fun BrowserToolbar(
                                         putExtra(Intent.EXTRA_SUBJECT, tab.title)
                                         putExtra(Intent.EXTRA_TEXT, tab.url)
                                     }
-                                    context.startActivity(Intent.createChooser(send, "Share page"))
+                                    // No handler installed (or chooser blocked): say so
+                                    // instead of crashing into the void.
+                                    try {
+                                        context.startActivity(Intent.createChooser(send, "Share page"))
+                                    } catch (e: Exception) {
+                                        viewModel.showMessage("No app can share this page")
+                                    }
                                 }
                             },
                         )
@@ -353,10 +396,12 @@ private fun BrowserToolbar(
                         HorizontalDivider()
                         DropdownMenuItem(
                             text = { Text("Bookmarks") },
+                            leadingIcon = { Icon(Icons.Default.Star, contentDescription = null) },
                             onClick = { close(); onOpenDestination(Destination.BOOKMARKS) },
                         )
                         DropdownMenuItem(
                             text = { Text("History") },
+                            leadingIcon = { Icon(Icons.Default.DateRange, contentDescription = null) },
                             onClick = { close(); onOpenDestination(Destination.HISTORY) },
                         )
                         DropdownMenuItem(
@@ -366,6 +411,7 @@ private fun BrowserToolbar(
                         )
                         DropdownMenuItem(
                             text = { Text("Extensions") },
+                            leadingIcon = { Icon(Icons.Default.AddCircle, contentDescription = null) },
                             onClick = { close(); onOpenDestination(Destination.EXTENSIONS) },
                         )
                         DropdownMenuItem(
@@ -375,10 +421,12 @@ private fun BrowserToolbar(
                         )
                         DropdownMenuItem(
                             text = { Text("Settings") },
+                            leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
                             onClick = { close(); onOpenDestination(Destination.SETTINGS) },
                         )
                         DropdownMenuItem(
                             text = { Text("About") },
+                            leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
                             onClick = { close(); onOpenDestination(Destination.ABOUT) },
                         )
                     }
@@ -422,10 +470,13 @@ private fun BrowserToolbar(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(modifier = Modifier.padding(top = 16.dp)) {
-                    Button(onClick = {
-                        privacySheetOpen = false
-                        onOpenDestination(Destination.PRIVACY)
-                    }) { Text("Open privacy dashboard") }
+                    Button(
+                        onClick = {
+                            privacySheetOpen = false
+                            onOpenDestination(Destination.PRIVACY)
+                        },
+                        shape = MaterialTheme.shapes.medium,
+                    ) { Text("Open privacy dashboard") }
                 }
             }
         }
