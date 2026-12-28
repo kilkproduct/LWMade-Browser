@@ -141,45 +141,31 @@ jobs:
             grep -i -A 6 "Fatal signal" privacy-logcat.txt | head -n 60 || true
             echo "PRIVACY-TESTS-DONE"
 
-      # Publish whatever the emulator steps left on disk. Step conclusion is
-      # also derived here so the job fails iff a test suite failed, without
-      # depending on emulator-step exit-code propagation.
+      # Publish whatever the emulator steps left on disk, as annotations
+      # (job summaries are not retrievable via the REST API from here).
+      # Step conclusion is derived here so the job fails iff a suite failed
+      # or diagnostics are missing, without depending on emulator-step
+      # exit-code propagation.
       - name: Publish diagnostics and verdict
         if: always()
         run: |
           set +e
           FAIL=0
-          {
-            echo "## Emulator diagnostics"
-            for f in app-gradle.log privacy-gradle.log; do
-              if [ -f "$f" ]; then
-                echo "### $f (tail)"
-                echo '```'
-                tail -n 60 "$f"
-                echo '```'
-              else
-                echo "### $f MISSING (emulator step produced no log)"
-                FAIL=1
-              fi
-            done
-            echo "### JUnit failures"
-            grep -h -A 10 "<failure" app/build/outputs/androidTest-results/connected/debug/*.xml privacy/build/outputs/androidTest-results/connected/debug/*.xml 2>/dev/null | head -n 120 || echo "(none found)"
-            grep -l "<failure" app/build/outputs/androidTest-results/connected/debug/*.xml privacy/build/outputs/androidTest-results/connected/debug/*.xml >/dev/null 2>&1 && FAIL=1
-            for f in app-logcat.txt privacy-logcat.txt; do
-              if [ -f "$f" ]; then
-                echo "### $f fatal extracts"
-                echo '```'
-                grep -i -A 25 "FATAL EXCEPTION" "$f" | head -n 100
-                grep -i -A 6 "Fatal signal" "$f" | head -n 60
-                echo '```'
-              fi
-            done
-            echo "VERDICT_FAIL=$FAIL"
-          } >> "$GITHUB_STEP_SUMMARY"
-          grep -i -h "FATAL EXCEPTION\|Fatal signal" app-logcat.txt privacy-logcat.txt 2>/dev/null | head -n 6 | while IFS= read -r line; do
-            clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-180)
-            echo "::error title=Emulator crash::$clean"
+          emit() { clean=$(printf '%s' "$2" | sed 's/%/%25/g; s/\r//g' | cut -c1-240); echo "::error title=$1::$clean"; }
+          for f in app-gradle.log privacy-gradle.log app-logcat.txt privacy-logcat.txt; do
+            if [ -f "$f" ]; then emit "Diag" "$f present $(wc -c < "$f") bytes"; else emit "Diag" "$f MISSING"; FAIL=1; fi
           done
+          for x in app/build/outputs/androidTest-results/connected/debug/*.xml privacy/build/outputs/androidTest-results/connected/debug/*.xml; do
+            [ -f "$x" ] || continue
+            emit "JUnitFile" "$x"
+            grep -o 'testsuite name="[^"]*" tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' "$x" | head -n 2 | while IFS= read -r line; do emit "JUnitSuite" "$line"; done
+            grep -o '<testcase name="[^"]*"' "$x" | head -n 10 | while IFS= read -r line; do emit "JUnitCase" "$line"; done
+          done
+          grep -l "<failure" app/build/outputs/androidTest-results/connected/debug/*.xml privacy/build/outputs/androidTest-results/connected/debug/*.xml >/dev/null 2>&1 && FAIL=1
+          grep -h -o 'message="[^"]*"' app/build/outputs/androidTest-results/connected/debug/*.xml privacy/build/outputs/androidTest-results/connected/debug/*.xml 2>/dev/null | head -n 8 | while IFS= read -r line; do emit "JUnitFail" "$line"; done
+          grep -h "FAILED\|tests completed\|error:" app-gradle.log privacy-gradle.log 2>/dev/null | head -n 10 | while IFS= read -r line; do emit "Gradle" "$line"; done
+          grep -i -h "FATAL EXCEPTION\|Fatal signal" app-logcat.txt privacy-logcat.txt 2>/dev/null | head -n 6 | while IFS= read -r line; do emit "Crash" "$line"; done
+          emit "Verdict" "FAIL=$FAIL"
           exit $FAIL
 
       - name: Upload instrumentation reports
