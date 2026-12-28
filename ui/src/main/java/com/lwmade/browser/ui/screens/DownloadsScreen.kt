@@ -111,10 +111,17 @@ private fun DownloadRow(record: DownloadRecord, onOpen: () -> Unit, onDelete: ()
             } else {
                 null
             }
-            LinearProgressIndicator(
-                progress = { progress ?: 0f },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            )
+            if (progress != null) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+            } else {
+                // Unknown total size: indeterminate instead of an empty bar stuck at 0%.
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+            }
         }
     }
 }

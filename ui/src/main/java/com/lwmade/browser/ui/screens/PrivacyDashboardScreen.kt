@@ -3,6 +3,7 @@ package com.lwmade.browser.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -240,9 +241,8 @@ fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                             style = MaterialTheme.typography.titleSmall,
                             modifier = Modifier.weight(1f),
                         )
-                        AssistChip(
-                            onClick = {},
-                            label = { Text(defense.status.name.lowercase().replaceFirstChar { it.uppercase() }) },
+                        StatusChip(
+                            text = defense.status.name.lowercase().replaceFirstChar { it.uppercase() },
                         )
                     }
                     Text(
@@ -393,7 +393,10 @@ private fun ClearDataDialog(
 @Composable
 private fun CheckRow(label: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onChecked(!checked) }
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(checked = checked, onCheckedChange = onChecked)

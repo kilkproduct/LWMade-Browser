@@ -32,7 +32,11 @@ class DownloadHandler(
     private val repository: DownloadRepository,
 ) {
     private val appContext = context.applicationContext
-    private val manager = appContext.getSystemService(DownloadManager::class.java)
+
+    // Nullable on purpose: getSystemService returns null on the rare devices /
+    // profiles without a DownloadManager. Callers must handle absence instead
+    // of crashing (enqueue reports ENQUEUE_FAILED; refresh reports UNKNOWN).
+    private val manager: DownloadManager? = appContext.getSystemService(DownloadManager::class.java)
 
     sealed interface Result {
         data class Started(val downloadId: Long, val recordId: Long) : Result
@@ -64,7 +68,8 @@ class DownloadHandler(
             setAllowedOverRoaming(true)
         }
 
-        val downloadId = runCatching { manager.enqueue(request) }
+        val downloadManager = manager ?: return Result.Rejected(DownloadError.ENQUEUE_FAILED)
+        val downloadId = runCatching { downloadManager.enqueue(request) }
             .getOrElse { return Result.Rejected(DownloadError.ENQUEUE_FAILED) }
 
         val recordId = repository.insert(
@@ -88,11 +93,13 @@ class DownloadHandler(
      */
     suspend fun refreshStatuses(records: List<DownloadRecord>): List<DownloadRecord> =
         withContext(Dispatchers.IO) {
+            val downloadManager = manager
+                ?: return@withContext records.map { it.copy(status = DownloadStatus.UNKNOWN) }
             records.map { record ->
                 if (record.managerId < 0) {
                     return@map record.copy(status = DownloadStatus.UNKNOWN)
                 }
-                val cursor = manager.query(
+                val cursor = downloadManager.query(
                     DownloadManager.Query().setFilterById(record.managerId),
                 )
                 cursor?.use { c ->

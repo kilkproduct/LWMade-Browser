@@ -48,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -99,6 +100,36 @@ fun BrowserScreen(
                 WebViewHost(viewModel = viewModel, tab = activeTab)
             }
 
+            // Main-frame load failure: cover WebView's blank error page with a
+            // readable explanation and a retry action.
+            val loadError = activeTab?.loadError
+            if (loadError != null && activeTab?.loading == false) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(32.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("Couldn't load this page", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        loadError,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                    Button(onClick = { viewModel.reloadOrStop() }) {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.padding(end = 8.dp),
+                        )
+                        Text("Retry")
+                    }
+                }
+            }
+
             fullscreen?.let { state ->
                 AndroidView(
                     factory = { context -> (state.view.parent as? ViewGroup)?.removeView(state.view); state.view },
@@ -113,6 +144,9 @@ fun BrowserScreen(
 private fun WebViewHost(viewModel: BrowserViewModel, tab: TabState) {
     val context = LocalContext.current
     val containerRef = remember { mutableStateOf<FrameLayout?>(null) }
+    // Match the WebView's own background to the theme surface so a new tab /
+    // still-loading page does not flash a stark white slab in dark mode.
+    val surfaceColor = MaterialTheme.colorScheme.surface.toArgb()
 
     LaunchedEffect(tab.id) {
         // Attach download listener + run any navigation queued before the
@@ -137,12 +171,14 @@ private fun WebViewHost(viewModel: BrowserViewModel, tab: TabState) {
             FrameLayout(ctx).also { frame ->
                 containerRef.value = frame
                 val webView = viewModel.webViewFor(tab.id)
+                webView.setBackgroundColor(surfaceColor)
                 (webView.parent as? ViewGroup)?.removeView(webView)
                 frame.addView(webView)
             }
         },
         update = { frame ->
             val webView = viewModel.webViewFor(tab.id)
+            webView.setBackgroundColor(surfaceColor)
             if (webView.parent !== frame) {
                 (webView.parent as? ViewGroup)?.removeView(webView)
                 frame.removeAllViews()

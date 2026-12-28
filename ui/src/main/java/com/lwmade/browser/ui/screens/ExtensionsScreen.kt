@@ -15,7 +15,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.AddCircle
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
@@ -202,16 +201,11 @@ fun ExtensionsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    AssistChip(
-                        onClick = {},
-                        label = {
-                            Text(
-                                when (capability.support) {
-                                    ApiSupport.SUPPORTED -> "Supported"
-                                    ApiSupport.PARTIAL -> "Partial"
-                                    ApiSupport.UNSUPPORTED -> "Unsupported"
-                                },
-                            )
+                    StatusChip(
+                        text = when (capability.support) {
+                            ApiSupport.SUPPORTED -> "Supported"
+                            ApiSupport.PARTIAL -> "Partial"
+                            ApiSupport.UNSUPPORTED -> "Unsupported"
                         },
                     )
                 }

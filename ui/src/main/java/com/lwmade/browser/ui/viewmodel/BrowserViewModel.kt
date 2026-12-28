@@ -139,11 +139,17 @@ class BrowserViewModel(
     init {
         viewModelScope.launch {
             // Restore non-private tabs from the previous session, if enabled.
-            val restoreEnabled = deps.settingsRepository.settings.first().restoreTabsOnStartup
-            if (restoreEnabled) {
-                deps.settingsRepository.tabRestoreUrls.first().forEach { url ->
-                    tabManager.restoreTab(url)
+            // A storage failure here must not crash startup or abort the
+            // fallback below: surface it and continue with a fresh tab.
+            try {
+                val restoreEnabled = deps.settingsRepository.settings.first().restoreTabsOnStartup
+                if (restoreEnabled) {
+                    deps.settingsRepository.tabRestoreUrls.first().forEach { url ->
+                        if (url.isNotBlank()) tabManager.restoreTab(url)
+                    }
                 }
+            } catch (e: Exception) {
+                showMessage("Couldn't restore your previous tabs")
             }
             if (tabManager.tabs.value.isEmpty()) {
                 tabManager.createTab(isPrivate = false)
@@ -205,7 +211,7 @@ class BrowserViewModel(
     private fun clientsFor(tabId: String): Pair<LwmadeWebViewClient, LwmadeWebChromeClient> {
         val viewCallbacks = object : WebViewClientCallbacks {
             override fun onPageStarted(url: String) {
-                tabManager.updateTab(tabId) { it.copy(url = url, loading = true, progress = 0) }
+                tabManager.updateTab(tabId) { it.copy(url = url, loading = true, progress = 0, loadError = null) }
                 pool.peek(tabId)?.let { webView ->
                     runCatching {
                         deps.contentScriptInjector.injectMatching(webView, url, com.lwmade.browser.extensions.ContentScriptInjector.Phase.START)
@@ -255,8 +261,15 @@ class BrowserViewModel(
 
             override fun onReceivedError(url: String, description: String, isMainFrame: Boolean) {
                 if (isMainFrame) {
-                    tabManager.updateTab(tabId) { it.copy(loading = false) }
-                    showMessage(description.ifBlank { "Failed to load page" })
+                    val message = description.ifBlank { "Failed to load page" }
+                    // Shown as an in-page error surface for the active tab (see
+                    // BrowserScreen). onPageFinished deliberately does not clear
+                    // this: WebView reports the error first, then finishes with
+                    // its own blank error page. onPageStarted clears it on retry.
+                    tabManager.updateTab(tabId) { it.copy(loading = false, loadError = message) }
+                    if (tabId != activeTabId.value) {
+                        showMessage("A background tab failed to load")
+                    }
                 }
             }
 
@@ -289,6 +302,8 @@ class BrowserViewModel(
             }
 
             override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
+                // Never orphan a previous custom view's callback.
+                if (_fullscreen.value?.view !== view) hideFullscreen()
                 _fullscreen.value = FullscreenState(view, callback)
             }
 
@@ -302,8 +317,12 @@ class BrowserViewModel(
     }
 
     fun hideFullscreen() {
-        _fullscreen.value?.callback?.onCustomViewHidden()
+        val state = _fullscreen.value ?: return
+        // Clear state before invoking the callback: onCustomViewHidden()
+        // re-enters via WebChromeClient.onHideCustomView, and clearing first
+        // makes that re-entry a no-op instead of a second callback invocation.
         _fullscreen.value = null
+        state.callback.onCustomViewHidden()
     }
 
     // -- Navigation -----------------------------------------------------------
@@ -315,13 +334,13 @@ class BrowserViewModel(
             showMessage("That address can't be opened")
             return
         }
-        tabManager.updateTab(tab.id) { it.copy(url = resolved, title = "") }
+        tabManager.updateTab(tab.id) { it.copy(url = resolved, title = "", loadError = null) }
         val webView = pool.peek(tab.id)
         if (webView != null) webView.loadUrl(resolved) else pendingNavigations[tab.id] = resolved
     }
 
     fun loadUrlInTab(tabId: String, url: String) {
-        tabManager.updateTab(tabId) { it.copy(url = url, title = "") }
+        tabManager.updateTab(tabId) { it.copy(url = url, title = "", loadError = null) }
         val webView = pool.peek(tabId)
         if (webView != null) webView.loadUrl(url) else pendingNavigations[tabId] = url
     }
@@ -519,7 +538,7 @@ class BrowserViewModel(
         viewModelScope.launch {
             runCatching {
                 val manager = deps.appContext.getSystemService(DownloadManager::class.java)
-                if (record.managerId >= 0) manager.remove(record.managerId)
+                if (record.managerId >= 0) manager?.remove(record.managerId)
             }
             deps.downloadRepository.delete(record.id)
             refreshDownloads()
@@ -544,7 +563,7 @@ class BrowserViewModel(
             if (downloads) {
                 val manager = deps.appContext.getSystemService(DownloadManager::class.java)
                 deps.downloadRepository.all().forEach { record ->
-                    if (record.managerId >= 0) runCatching { manager.remove(record.managerId) }
+                    if (record.managerId >= 0) runCatching { manager?.remove(record.managerId) }
                 }
                 deps.downloadRepository.clearAll()
             }

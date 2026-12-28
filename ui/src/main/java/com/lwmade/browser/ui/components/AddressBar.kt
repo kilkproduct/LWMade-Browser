@@ -3,7 +3,6 @@ package com.lwmade.browser.ui.components
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -28,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lwmade.browser.privacy.UrlUtils
 
@@ -66,7 +66,11 @@ fun AddressBar(
                 .weight(1f)
                 .padding(horizontal = 8.dp, vertical = 4.dp)
                 .onFocusChanged { focused = it.isFocused },
-            placeholder = { Text(placeholder) },
+            // One line, ellipsised: on narrow widths the hint otherwise wraps
+            // and inflates the omnibox to twice its intended height.
+            placeholder = {
+                Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            },
             leadingIcon = {
                 when {
                     url.isBlank() -> Icon(Icons.Default.Search, contentDescription = "Search")
@@ -89,7 +93,9 @@ fun AddressBar(
                 null
             },
             singleLine = true,
-            shape = CircleShape,
+            // Deliberately not a full pill (theme shapes cap rounding at 16dp);
+            // a utility omnibox reads better as a rounded rectangle.
+            shape = MaterialTheme.shapes.large,
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                 unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
