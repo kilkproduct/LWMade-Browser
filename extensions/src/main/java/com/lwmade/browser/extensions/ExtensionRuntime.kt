@@ -640,7 +640,10 @@ class ExtensionRuntime(
          * WebView, and restart a bounded number of times; beyond that the
          * runtime stays down and request decisions fail open.
          */
-        override fun onRenderProcessGone(view: WebView): Boolean {
+        override fun onRenderProcessGone(
+            view: WebView,
+            detail: android.webkit.RenderProcessGoneDetail,
+        ): Boolean {
             bgReady = false
             verdictCache.clear()
             val restarts = bgRestartCount.incrementAndGet()
