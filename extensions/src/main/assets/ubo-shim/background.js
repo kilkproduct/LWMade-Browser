@@ -79,6 +79,9 @@ function makeEvent(name) {
 window.__lwmadeDispatch = function (name, argsJson) {
     var ev = eventRegistry.get(name);
     if (!ev) { return; }
+    if (name.indexOf('webNavigation.') === 0 || name.indexOf('tabs.') === 0) {
+        console.warn('[lwmade] dispatch ' + name + ' listeners=' + ev.__listeners().length);
+    }
     var args;
     try { args = JSON.parse(argsJson); } catch (e) { return; }
     ev.__dispatch(args);

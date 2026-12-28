@@ -231,21 +231,144 @@ object FingerprintShield {
 
     var OrigPC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
     if (OrigPC) {
-      // Blink dispatches handler attributes through its internal registry,
-      // populated by the PROTOTYPE setter; an own-property accessor on the
-      // instance does not reliably intercept on real platform objects (the
-      // assignment reaches Blink's setter and the raw listener fires). Patch
-      // the prototype setter once instead: every assignment is wrapped
-      // before Blink stores it.
+      // NOTE: replacing window.RTCPeerConnection does not reliably stick in
+      // Blink (the assignment can fail silently against the WebIDL global),
+      // and per-instance interception alone proved insufficient. The
+      // defenses below therefore live on RTCPeerConnection.prototype —
+      // patchable regardless of constructor replacement — plus a capture
+      // interceptor ensured lazily at first use, plus RTCIceCandidate
+      // address sanitization as the last-resort layer.
+      var RTCProto = OrigPC.prototype;
+      var origAddEventListener = RTCProto.addEventListener;
+
+      function ensureIceInterceptor(pc) {
+        try {
+          if (!pc || pc.__lwmadeFpIceGuard) { return; }
+          pc.__lwmadeFpIceGuard = true;
+          if (typeof origAddEventListener === 'function') {
+            origAddEventListener.call(pc, 'icecandidate', function (ev) {
+              if (!candidateAllowed(ev)) {
+                window.__lwmadeFpBlockedIce = (window.__lwmadeFpBlockedIce || 0) + 1;
+                try { ev.stopImmediatePropagation(); } catch (e) {}
+              }
+            }, true);
+          }
+        } catch (e) {}
+      }
+
+      function redactStatsReport(report) {
+        try {
+          var out = new Map();
+          report.forEach(function (value, key) {
+            var entry = value;
+            try {
+              var ip = value && (value.ipAddress || value.address);
+              if (ip && hasPrivateAddress(String(ip))) {
+                var copy = Object.assign({}, value);
+                if ('ipAddress' in copy) { copy.ipAddress = ''; }
+                if ('address' in copy) { copy.address = ''; }
+                if ('ipAddress' in copy || 'address' in copy) { entry = copy; }
+              }
+            } catch (e) {}
+            out.set(key, entry);
+          });
+          return out;
+        } catch (e) { return report; }
+      }
+
+      function sanitizeCandidateString(s) {
+        return String(s).split(/(\s+)/).map(function (tok) {
+          if (/^\d{1,3}(\.\d{1,3}){3}$/.test(tok) && isPrivateIpv4(tok)) { return '0.0.0.0'; }
+          if (tok.indexOf(':') >= 2 && /^[0-9a-fA-F:%]+$/.test(tok) && isPrivateIpv6(tok.split('%')[0])) { return '0:0:0:0:0:0:0:0'; }
+          return tok;
+        }).join('');
+      }
+
+      function wrapProtoMethod(name, makeWrapper) {
+        try {
+          var orig = RTCProto[name];
+          if (typeof orig !== 'function' || orig.__lwmadeFpWrapped) { return false; }
+          var wrapped = makeWrapper(orig);
+          wrapped.__lwmadeFpWrapped = true;
+          RTCProto[name] = wrapped;
+          return true;
+        } catch (e) { return false; }
+      }
+
+      var protoPatched = false;
+
+      if (wrapProtoMethod('createOffer', function (orig) {
+        return function () {
+          ensureIceInterceptor(this);
+          var p = orig.apply(this, arguments);
+          if (p && typeof p.then === 'function') {
+            return p.then(function (d) { return filterSessionDescription(d); });
+          }
+          return p;
+        };
+      })) { protoPatched = true; }
+
+      if (wrapProtoMethod('createAnswer', function (orig) {
+        return function () {
+          ensureIceInterceptor(this);
+          var p = orig.apply(this, arguments);
+          if (p && typeof p.then === 'function') {
+            return p.then(function (d) { return filterSessionDescription(d); });
+          }
+          return p;
+        };
+      })) { protoPatched = true; }
+
+      if (wrapProtoMethod('setLocalDescription', function (orig) {
+        return function (desc) {
+          ensureIceInterceptor(this);
+          var args = Array.prototype.slice.call(arguments);
+          try {
+            if (desc && typeof desc.sdp === 'string') {
+              var filtered = filterSdp(desc.sdp);
+              if (filtered !== desc.sdp) { args[0] = { type: desc.type, sdp: filtered }; }
+            }
+          } catch (e) {}
+          return orig.apply(this, args);
+        };
+      })) { protoPatched = true; }
+
+      if (wrapProtoMethod('addEventListener', function (orig) {
+        return function (type, listener, options) {
+          if (type === 'icecandidate' && typeof listener === 'function') {
+            ensureIceInterceptor(this);
+            var userListener = listener;
+            var wrappedListener = function (ev) {
+              if (candidateAllowed(ev)) { return userListener.apply(this, arguments); }
+            };
+            return orig.call(this, type, wrappedListener, options);
+          }
+          return orig.apply(this, arguments);
+        };
+      })) { protoPatched = true; }
+
+      if (wrapProtoMethod('getStats', function (orig) {
+        return function () {
+          var p = orig.apply(this, arguments);
+          if (p && typeof p.then === 'function') {
+            return p.then(function (report) { return redactStatsReport(report); });
+          }
+          return p;
+        };
+      })) { protoPatched = true; }
+
+      // Handler-attribute setter patch (best effort; the capture
+      // interceptor above is the reliable backstop).
       try {
-        var iceHandlerDesc = Object.getOwnPropertyDescriptor(OrigPC.prototype, 'onicecandidate');
+        var iceHandlerDesc = Object.getOwnPropertyDescriptor(RTCProto, 'onicecandidate');
         if (iceHandlerDesc && typeof iceHandlerDesc.set === 'function' && iceHandlerDesc.configurable) {
           var origIceHandlerSet = iceHandlerDesc.set;
-          Object.defineProperty(OrigPC.prototype, 'onicecandidate', {
+          Object.defineProperty(RTCProto, 'onicecandidate', {
             configurable: true,
             enumerable: iceHandlerDesc.enumerable,
             get: iceHandlerDesc.get,
             set: function (fn) {
+              ensureIceInterceptor(this);
               if (typeof fn !== 'function' || fn.__lwmadeFpWrapped) {
                 return origIceHandlerSet.call(this, fn);
               }
@@ -257,106 +380,53 @@ object FingerprintShield {
               return origIceHandlerSet.call(this, wrappedHandler);
             }
           });
+          protoPatched = true;
+        }
+      } catch (e) {}
+
+      // localDescription getter filter (prototype level; gathering appends
+      // fresh candidates to the SDP a page reads back).
+      try {
+        var ldDesc = Object.getOwnPropertyDescriptor(RTCProto, 'localDescription');
+        if (ldDesc && typeof ldDesc.get === 'function' && ldDesc.configurable) {
+          var origLdGet = ldDesc.get;
+          Object.defineProperty(RTCProto, 'localDescription', {
+            configurable: true,
+            enumerable: ldDesc.enumerable,
+            get: function () { return filterSessionDescription(origLdGet.call(this)); }
+          });
+          protoPatched = true;
+        }
+      } catch (e) {}
+
+      // Last-resort sanitization at the RTCIceCandidate level: even if a
+      // private-candidate event reaches the page, the address strings it
+      // can read out are scrubbed.
+      try {
+        var IceProto = window.RTCIceCandidate && RTCIceCandidate.prototype;
+        if (IceProto) {
+          ['candidate', 'address', 'relatedAddress'].forEach(function (attr) {
+            try {
+              var d = Object.getOwnPropertyDescriptor(IceProto, attr);
+              if (!d || typeof d.get !== 'function' || !d.configurable) { return; }
+              var origGet = d.get;
+              Object.defineProperty(IceProto, attr, {
+                configurable: true,
+                enumerable: d.enumerable,
+                get: function () {
+                  var v = origGet.call(this);
+                  if (typeof v !== 'string' || !hasPrivateAddress(v)) { return v; }
+                  window.__lwmadeFpSanitizedIce = (window.__lwmadeFpSanitizedIce || 0) + 1;
+                  return attr === 'candidate' ? sanitizeCandidateString(v) : '';
+                }
+              });
+            } catch (e) {}
+          });
         }
       } catch (e) {}
 
       var patchPC = function (pc) {
-        // Backstop that does not depend on handler-attribute interception:
-        // a capture listener registered at construction (before any page
-        // listener can exist) stops propagation of private candidates, so
-        // neither addEventListener listeners nor the onicecandidate handler
-        // (dispatched after capture listeners at the target) ever see them.
-        try {
-          var origAddFinal = pc.addEventListener.bind(pc);
-          origAddFinal('icecandidate', function (ev) {
-            if (!candidateAllowed(ev)) {
-              window.__lwmadeFpBlockedIce = (window.__lwmadeFpBlockedIce || 0) + 1;
-              try { ev.stopImmediatePropagation(); } catch (e) {}
-            }
-          }, true);
-        } catch (e) {}
-        try {
-          var origAdd = pc.addEventListener.bind(pc);
-          pc.addEventListener = function (type, listener, options) {
-            if (type === 'icecandidate' && typeof listener === 'function') {
-              var wrapped = function (ev) {
-                if (candidateAllowed(ev)) { return listener.apply(this, arguments); }
-              };
-              return origAdd(type, wrapped, options);
-            }
-            return origAdd.apply(pc, arguments);
-          };
-        } catch (e) {}
-        try {
-          var origSetLocal = pc.setLocalDescription.bind(pc);
-          pc.setLocalDescription = function (desc) {
-            try {
-              if (desc && typeof desc.sdp === 'string') {
-                desc = { type: desc.type, sdp: filterSdp(desc.sdp) };
-              }
-            } catch (e) {}
-            return origSetLocal(desc);
-          };
-        } catch (e) {}
-        try {
-          var origGetStats = pc.getStats.bind(pc);
-          pc.getStats = function () {
-            var p = origGetStats.apply(pc, arguments);
-            if (p && typeof p.then === 'function') {
-              return p.then(function (report) {
-                try {
-                  var out = new Map();
-                  report.forEach(function (value, key) {
-                    var entry = value;
-                    try {
-                      var ip = value && (value.ipAddress || value.address);
-                      if (ip && hasPrivateAddress(String(ip))) {
-                        var copy = Object.assign({}, value);
-                        if ('ipAddress' in copy) { copy.ipAddress = ''; }
-                        if ('address' in copy) { copy.address = ''; }
-                        if ('ipAddress' in copy || 'address' in copy) { entry = copy; }
-                      }
-                    } catch (e) {}
-                    out.set(key, entry);
-                  });
-                  return out;
-                } catch (e) { return report; }
-              });
-            }
-            return p;
-          };
-        } catch (e) {}
-        try {
-          var origCreateOffer = pc.createOffer.bind(pc);
-          pc.createOffer = function () {
-            var p = origCreateOffer.apply(pc, arguments);
-            if (p && typeof p.then === 'function') {
-              return p.then(function (d) { return filterSessionDescription(d); });
-            }
-            return p;
-          };
-        } catch (e) {}
-        try {
-          var origCreateAnswer = pc.createAnswer.bind(pc);
-          pc.createAnswer = function () {
-            var p = origCreateAnswer.apply(pc, arguments);
-            if (p && typeof p.then === 'function') {
-              return p.then(function (d) { return filterSessionDescription(d); });
-            }
-            return p;
-          };
-        } catch (e) {}
-        try {
-          var ldDescriptor = Object.getOwnPropertyDescriptor(OrigPC.prototype, 'localDescription');
-          if (ldDescriptor && typeof ldDescriptor.get === 'function') {
-            var origLocalDescriptionGet = ldDescriptor.get;
-            Object.defineProperty(pc, 'localDescription', {
-              configurable: true,
-              enumerable: true,
-              get: function () { return filterSessionDescription(origLocalDescriptionGet.call(this)); }
-            });
-          }
-        } catch (e) {}
+        ensureIceInterceptor(pc);
       };
 
       var WrappedPC = function (config, constraints) {
@@ -364,15 +434,29 @@ object FingerprintShield {
         patchPC(pc);
         return pc;
       };
-      WrappedPC.prototype = OrigPC.prototype;
+      WrappedPC.prototype = RTCProto;
       try {
         Object.keys(OrigPC).forEach(function (k) { WrappedPC[k] = OrigPC[k]; });
         if (OrigPC.generateCertificate) { WrappedPC.generateCertificate = OrigPC.generateCertificate; }
       } catch (e) {}
       WrappedPC.__lwmadeFp = true;
-      window.RTCPeerConnection = WrappedPC;
-      window.__lwmadeFpRtcPatched = (window.RTCPeerConnection === WrappedPC);
-      if (window.webkitRTCPeerConnection) { window.webkitRTCPeerConnection = WrappedPC; }
+      var replaced = false;
+      try {
+        Object.defineProperty(window, 'RTCPeerConnection', {
+          configurable: true, enumerable: true, writable: true, value: WrappedPC
+        });
+        replaced = (window.RTCPeerConnection === WrappedPC);
+      } catch (e) {}
+      if (!replaced) {
+        try {
+          window.RTCPeerConnection = WrappedPC;
+          replaced = (window.RTCPeerConnection === WrappedPC);
+        } catch (e) {}
+      }
+      try {
+        if (window.webkitRTCPeerConnection) { window.webkitRTCPeerConnection = WrappedPC; }
+      } catch (e) {}
+      window.__lwmadeFpRtcPatched = replaced || protoPatched;
     }
   } catch (e) { /* never break the page for a privacy patch */ }
 })();

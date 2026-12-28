@@ -1336,6 +1336,13 @@ class ExtensionRuntime(
         if (!running.get()) return
         val bg = bgWebView ?: return
         events.forEach { (name, args) ->
+            val firstArg = if (args.length() > 0) args.opt(0) else null
+            val dispatchTabId = when (firstArg) {
+                is JSONObject -> firstArg.optInt("tabId", firstArg.optInt("id", -2))
+                is Number -> firstArg.toInt()
+                else -> -2
+            }
+            Log.d(LOG_TAG, "dispatch $name tabId=$dispatchTabId")
             evalOnWebView(bg, "window.__lwmadeDispatch && window.__lwmadeDispatch(" + JSONObject.quote(name) + "," + JSONObject.quote(args.toString()) + ")")
         }
     }
