@@ -42,6 +42,33 @@ jobs:
           sudo udevadm trigger --name-match=kvm >/dev/null 2>&1 || true
           ls -l /dev/kvm || true
 
+      # Exercise the real JNI path (isAvailable=true) on the x86_64 emulator:
+      # build the engine for x86_64 and bundle it into both the app APK (page
+      # loads consult it via shouldInterceptRequest) and the privacy library
+      # (direct JNI contract tests). Mirrors the arm64 steps in ci.yml.
+      - name: Install NDK for cargo-ndk
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "ndk;27.0.12077973"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+
+      - name: Install cargo-ndk and build liblwmade_core.so (x86_64)
+        run: |
+          cargo install cargo-ndk
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
+          export NDK_HOME="$ANDROID_NDK_HOME"
+          mkdir -p app/src/main/jniLibs privacy/src/main/jniLibs/x86_64
+          cd rust-core
+          cargo ndk -t x86_64 -o ../app/src/main/jniLibs build --release
+          cd ..
+          cp app/src/main/jniLibs/x86_64/liblwmade_core.so privacy/src/main/jniLibs/x86_64/
+          find app/src/main/jniLibs privacy/src/main/jniLibs -name 'liblwmade_core.so' -print
+
       - name: Run navigation smoke tests on emulator (dump logcat on failure)
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -55,6 +82,7 @@ jobs:
           script: |
             CODE=0
             ./gradlew :app:connectedDebugAndroidTest --stacktrace || CODE=$?
+            ./gradlew :privacy:connectedDebugAndroidTest --stacktrace || { [ "$CODE" -eq 0 ] && CODE=$?; }
             echo "GRADLE_EXIT=$CODE"
             adb logcat -d -t 6000 > /tmp/logcat.txt || true
             echo "===== FATAL EXCEPTION (if any) ====="
