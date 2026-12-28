@@ -25,14 +25,17 @@ import com.lwmade.browser.extensions.InstallError
 import com.lwmade.browser.extensions.InstallResult
 import com.lwmade.browser.extensions.InstalledExtension
 import com.lwmade.browser.privacy.EngineStats
+import com.lwmade.browser.privacy.ListClassifier
 import com.lwmade.browser.privacy.PrivacyConfig
 import com.lwmade.browser.storage.AppSettings
+import com.lwmade.browser.storage.BlockingTotals
 import com.lwmade.browser.storage.Bookmark
 import com.lwmade.browser.storage.DownloadRecord
 import com.lwmade.browser.storage.FilterListStore
 import com.lwmade.browser.storage.HistoryEntry
 import com.lwmade.browser.storage.StoredFilterList
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -45,6 +48,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -55,6 +59,25 @@ data class PendingDownload(
     val contentDisposition: String?,
     val mimeType: String?,
     val contentLength: Long,
+)
+
+/**
+ * Blocking counters for the privacy dashboard: this session's engine
+ * activity plus all-time totals (persisted base + unflushed session delta).
+ * Ads/trackers come from classified filter lists; requests blocked by
+ * extensions (the bundled uBlock Origin) are reported separately and are
+ * never relabeled as ads or trackers.
+ */
+data class BlockingUiStats(
+    val sessionChecked: Long = 0,
+    val sessionAds: Long = 0,
+    val sessionTrackers: Long = 0,
+    val sessionOther: Long = 0,
+    val sessionExceptions: Long = 0,
+    val sessionExtensionBlocked: Long = 0,
+    val lifetimeChecked: Long = 0,
+    val lifetimeAds: Long = 0,
+    val lifetimeTrackers: Long = 0,
 )
 
 /** Fullscreen custom view currently shown over the browser (e.g. video). */
@@ -89,6 +112,19 @@ class BrowserViewModel(
 
     private val _ruleCount = MutableStateFlow(0)
     val ruleCount: StateFlow<Int> = _ruleCount.asStateFlow()
+
+    private val _blockingUi = MutableStateFlow(BlockingUiStats())
+    val blockingUi: StateFlow<BlockingUiStats> = _blockingUi.asStateFlow()
+
+    /** Requests blocked by extensions (e.g. bundled uBlock Origin), this session. */
+    internal val extensionBlockedCount = AtomicLong(0)
+
+    // Lifetime blocking totals = persisted base + (session counters - last flushed snapshot).
+    // Guarded by statsLock: refreshes arrive from WebView binder threads.
+    private val statsLock = Any()
+    private var lifetimeBase = BlockingTotals.ZERO
+    private var lastFlushed = BlockingTotals.ZERO
+    @Volatile private var lastFlushAtMs = 0L
 
     val engineAvailable: Boolean get() = deps.filterEngine.isAvailable
 
@@ -178,6 +214,10 @@ class BrowserViewModel(
         }
 
         viewModelScope.launch {
+            runCatching {
+                val persisted = deps.settingsRepository.blockingTotals.first()
+                synchronized(statsLock) { lifetimeBase = persisted }
+            }
             refreshFilterLists()
             reloadEnabledFilterListsIntoEngine()
             refreshEngineStats()
@@ -249,6 +289,9 @@ class BrowserViewModel(
                         deps.contentScriptInjector.injectMatching(wv, url, com.lwmade.browser.extensions.ContentScriptInjector.Phase.END)
                     }
                 }
+                // Checked counts also move on allowed requests; refresh here
+                // so the dashboard totals track the session without polling.
+                refreshEngineStats()
             }
 
             override fun onVisitedHistory(url: String, isReload: Boolean) {
@@ -604,6 +647,78 @@ class BrowserViewModel(
     private fun refreshEngineStats() {
         _engineStats.value = deps.filterEngine.stats()
         _ruleCount.value = deps.filterEngine.ruleCount()
+        publishBlockingUi(counterSnapshot())
+    }
+
+    /** Point-in-time counters: Rust engine totals plus extension blocks. */
+    private fun counterSnapshot(): BlockingTotals {
+        val s = deps.filterEngine.stats()
+        return BlockingTotals(
+            checked = s.checked,
+            ads = s.blockedAds,
+            trackers = s.blockedTrackers,
+            other = s.blockedOther,
+            exceptions = s.exceptions,
+            extensionBlocked = extensionBlockedCount.get(),
+        )
+    }
+
+    /** Called by the extension runtime when an extension blocks a request. */
+    fun recordExtensionBlock() {
+        extensionBlockedCount.incrementAndGet()
+        refreshEngineStats()
+    }
+
+    private fun publishBlockingUi(snapshot: BlockingTotals) {
+        val ui: BlockingUiStats
+        var toPersist: BlockingTotals? = null
+        synchronized(statsLock) {
+            val delta = snapshot.deltaSince(lastFlushed)
+            ui = BlockingUiStats(
+                sessionChecked = snapshot.checked,
+                sessionAds = snapshot.ads,
+                sessionTrackers = snapshot.trackers,
+                sessionOther = snapshot.other,
+                sessionExceptions = snapshot.exceptions,
+                sessionExtensionBlocked = snapshot.extensionBlocked,
+                lifetimeChecked = lifetimeBase.checked + delta.checked,
+                lifetimeAds = lifetimeBase.ads + delta.ads,
+                lifetimeTrackers = lifetimeBase.trackers + delta.trackers,
+            )
+            val now = System.currentTimeMillis()
+            if (delta != BlockingTotals.ZERO && now - lastFlushAtMs >= FLUSH_INTERVAL_MS) {
+                lastFlushed = snapshot
+                lifetimeBase += delta
+                lastFlushAtMs = now
+                toPersist = lifetimeBase
+            }
+        }
+        _blockingUi.value = ui
+        toPersist?.let { totals -> persistBlockingTotals(totals) }
+    }
+
+    /** Persists session blocking deltas into the lifetime totals. Safe to call often. */
+    fun flushBlockingStats() {
+        var toPersist: BlockingTotals? = null
+        synchronized(statsLock) {
+            val snapshot = counterSnapshot()
+            val delta = snapshot.deltaSince(lastFlushed)
+            if (delta != BlockingTotals.ZERO) {
+                lastFlushed = snapshot
+                lifetimeBase += delta
+                lastFlushAtMs = System.currentTimeMillis()
+                toPersist = lifetimeBase
+            }
+        }
+        toPersist?.let { totals -> persistBlockingTotals(totals) }
+        publishBlockingUi(counterSnapshot())
+    }
+
+    private fun persistBlockingTotals(totals: BlockingTotals) {
+        // NonCancellable: flushes triggered from onCleared must still land.
+        viewModelScope.launch(NonCancellable) {
+            runCatching { deps.settingsRepository.saveBlockingTotals(totals) }
+        }
     }
 
     fun refreshFilterLists() {
@@ -619,8 +734,9 @@ class BrowserViewModel(
             }
             withContext(Dispatchers.Default) {
                 deps.filterEngine.clear()
-                for ((_, text) in deps.filterListStore.enabledListTexts()) {
-                    deps.filterEngine.loadRules(text)
+                for (enabled in deps.filterListStore.enabledListsWithText()) {
+                    val category = ListClassifier.categorize(enabled.title, enabled.sourceUrl)
+                    deps.filterEngine.loadRules(enabled.text, category)
                 }
             }
             refreshEngineStats()
@@ -804,6 +920,7 @@ class BrowserViewModel(
     }
 
     override fun onCleared() {
+        flushBlockingStats()
         pool.destroyAll()
     }
 
@@ -851,5 +968,8 @@ class BrowserViewModel(
         }
 
         private const val MAX_LIST_BYTES = 12 * 1024 * 1024
+
+        /** Minimum spacing between automatic lifetime-stats writes. */
+        private const val FLUSH_INTERVAL_MS = 30_000L
     }
 }

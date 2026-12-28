@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -63,6 +64,7 @@ fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
     val stats by viewModel.engineStats.collectAsState()
     val ruleCount by viewModel.ruleCount.collectAsState()
     val filterLists by viewModel.filterLists.collectAsState()
+    val blocking by viewModel.blockingUi.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -127,9 +129,9 @@ fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                     }
                     if (!viewModel.engineAvailable) {
                         Text(
-                            "Filter engine unavailable: this build has no native library " +
-                                "(liblwmade_core.so), so no requests are being blocked. " +
-                                "See docs/BUILDING.md for the Rust Android build steps.",
+                            "Ad blocking isn't available in this build, so ads and trackers " +
+                                "may load. Browsing continues normally, and statistics are " +
+                                "unavailable rather than shown as zero.",
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(top = 8.dp),
@@ -142,10 +144,41 @@ fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                             modifier = Modifier.padding(top = 8.dp),
                         )
                     } else {
-                        StatRow("Rules loaded", ruleCount.toLong())
-                        StatRow("Requests checked", stats.checked)
-                        StatRow("Blocked", stats.blocked)
-                        StatRow("Allowed by exception", stats.exceptions)
+                        val blockingUi = blocking
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            HeroStat(
+                                value = blockingUi.sessionAds,
+                                label = "Ads blocked",
+                                modifier = Modifier.weight(1f),
+                            )
+                            HeroStat(
+                                value = blockingUi.sessionTrackers,
+                                label = "Trackers blocked",
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Text(
+                            "$ruleCount rules from your lists are active.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                        StatRow("Requests checked", blockingUi.sessionChecked)
+                        StatRow("Other blocked", blockingUi.sessionOther)
+                        StatRow("Allowed by exception rule", blockingUi.sessionExceptions)
+                        if (blockingUi.lifetimeAds > 0 || blockingUi.lifetimeTrackers > 0) {
+                            val fmt = NumberFormat.getIntegerInstance()
+                            Text(
+                                "All time: ${fmt.format(blockingUi.lifetimeAds)} ads · " +
+                                    "${fmt.format(blockingUi.lifetimeTrackers)} trackers blocked",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -434,6 +467,21 @@ private fun queryDisplayName(context: android.content.Context, uri: Uri): String
         }
     }
     return null
+}
+
+@Composable
+private fun HeroStat(value: Long, label: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
+        Text(
+            NumberFormat.getIntegerInstance().format(value),
+            style = MaterialTheme.typography.titleLarge,
+        )
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable
