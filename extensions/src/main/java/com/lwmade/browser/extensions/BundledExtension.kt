@@ -49,7 +49,12 @@ object BundledExtension {
         val marker = File(destDir, MARKER_FILE)
         val upToDate = marker.takeIf { it.isFile }
             ?.let { runCatching { it.readText().trim() }.getOrNull() } == VERSION &&
-            File(destDir, "manifest.json").isFile
+            File(destDir, "manifest.json").isFile &&
+            // A marker alone is not enough: an interrupted/partial copy must
+            // re-extract instead of serving a half-installed package.
+            File(destDir, "background.html").isFile &&
+            File(destDir, "js/start.js").isFile &&
+            File(destDir, "assets/assets.json").isFile
 
         if (!upToDate) {
             val manifestRaw = runCatching {
@@ -129,8 +134,15 @@ object BundledExtension {
         destDir.listFiles()?.forEach { child ->
             if (child.name != "storage") child.deleteRecursively()
         }
-        staging.listFiles()?.forEach { child -> child.copyTo(File(destDir, child.name), overwrite = true) }
+        staging.listFiles()?.forEach { child ->
+            // copyTo does not reliably recurse into directories; without a
+            // deep copy every subdirectory (js/, assets/, ...) goes missing
+            // and the background page cannot boot.
+            child.copyRecursively(File(destDir, child.name), overwrite = true)
+        }
         staging.deleteRecursively()
+        listOf("manifest.json", "background.html", "js/start.js", "js/vapi.js", "assets/assets.json")
+            .forEach { required -> require(File(destDir, required).isFile) { "bundled file missing after install: $required" } }
         return manifestRaw
     }
 }

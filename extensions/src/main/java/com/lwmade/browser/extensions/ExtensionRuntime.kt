@@ -95,7 +95,6 @@ class ExtensionRuntime(
     @Volatile private var bgWebView: WebView? = null
     @Volatile private var manifestJson: JSONObject? = null
     @Volatile private var messagesJson: JSONObject? = null
-    @Volatile private var useFallbackHtml = false
 
     private var jsonStorage: ExtensionJsonStorage? = null
 
@@ -275,19 +274,16 @@ class ExtensionRuntime(
         webView.webChromeClient = BackgroundChromeClient()
 
         val script = buildBackgroundScript()
-        val docStartOk = try {
+        try {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 WebViewCompat.addDocumentStartJavaScript(
                     webView, script, setOf("$ORIGIN/*"),
                 )
-                true
-            } else {
-                false
             }
         } catch (t: Throwable) {
-            false
+            // The served background.html always carries the shim inline too
+            // (see serveExtensionFile), so a failed registration is not fatal.
         }
-        useFallbackHtml = !docStartOk
         registerDocStartForPreparedTabs()
         bgWebView = webView
         webView.loadUrl("$ORIGIN/background.html")
@@ -772,10 +768,19 @@ class ExtensionRuntime(
             val body = "window.__lwmadeConfig=" + jsonForScript(config) + ";\n" + shim
             return WebResourceResponse("text/javascript", "UTF-8", ByteArrayInputStream(body.toByteArray(Charsets.UTF_8)))
         }
-        val file = safeResolve(dir, relative) ?: return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+        val file = safeResolve(dir, relative)
+        if (file == null) {
+            Log.w(LOG_TAG, "missing extension file: $relative")
+            return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+        }
         val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
         val mime = mimeFor(relative)
-        val body = if (useFallbackHtml && relative == "background.html") {
+        // Always inject the shim into the served background page (in the page
+        // world, ahead of vapi.js). Document-start registration above usually
+        // installs it first and the shim's own guard makes this a no-op then;
+        // when document-start runs in a separate world or is unavailable,
+        // this injection is what actually boots uBO.
+        val body = if (relative == "background.html") {
             withFallbackShim(String(bytes, Charsets.UTF_8)).toByteArray(Charsets.UTF_8)
         } else {
             bytes
@@ -1214,7 +1219,7 @@ class ExtensionRuntime(
         if (!running.get()) return
         val bg = bgWebView ?: return
         events.forEach { (name, args) ->
-            evalOnWebView(bg, "window.__lwmadeDispatch(" + JSONObject.quote(name) + "," + JSONObject.quote(args.toString()) + ")")
+            evalOnWebView(bg, "window.__lwmadeDispatch && window.__lwmadeDispatch(" + JSONObject.quote(name) + "," + JSONObject.quote(args.toString()) + ")")
         }
     }
 
