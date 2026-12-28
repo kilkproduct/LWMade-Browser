@@ -30,7 +30,7 @@ WebView does not report Chromium-style request types. `ResourceTypeInference` co
 
 ## Anti-fingerprinting surface
 
-Supported-API defenses only (see PRIVACY.md table): third-party cookie blocking, geolocation setting, permission denial. **Unsupported** (no API): canvas/WebGL/audio perturbation (Brave farbling is Chromium-renderer surgery — not portable), screen/DPR/hardware metrics overrides, timezone/locale override, UA reduction (kept default intentionally). WebRTC IP exposure is provider-dependent. Any future defense must name the exact WebView API used; "inject JS to lie" proposals are rejected by policy.
+Native defenses (see PRIVACY.md table): third-party cookie blocking, geolocation setting, permission denial. On top of that, a document-start script (`FingerprintShield`) does **readback-only** filtering when fingerprint defenses are on: canvas/WebGL readout perturbation seeded per site, and removal of private-address WebRTC ICE candidates. This is JavaScript-level mitigation — detectable by a determined site and therefore reported **Partial**, never Supported; it does not falsify displayed values. **Unsupported** (no usable hook): audio fingerprinting, screen/DPR/hardware metrics overrides, timezone/locale override, font allowlisting (kept default UA intentionally; relay-less WebRTC still exposes the public IP during calls). Any future defense must state its mechanism and honest status; claiming native-equivalent protection for JS wrappers is rejected by policy.
 
 ## Extensions on WebView
 

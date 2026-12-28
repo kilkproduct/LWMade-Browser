@@ -23,8 +23,12 @@ install storage and manager, but not the same runtime:
   `files/extensions/ublock-origin/` with zip-slip/size guards. The
   extension's `storage/` directory (its settings) survives package
   replacement and app updates; reinstall only happens when the bundled
-  version marker changes. If the user removes it in the Extensions screen,
-  a tombstone prevents silent reinstallation.
+  install stamp changes. If the user removes it in the Extensions screen,
+  a tombstone prevents silent reinstallation. At install, `assets.json`
+  is rewritten so lists that ship locally are fetched only from the
+  package (upstream CDN/remote URLs would be mixed-content/CORS-blocked
+  on the synthetic https origin and stall boot); missing `!#include`
+  fragments get empty placeholders so their including lists still load.
 - **Runtime**: the background page (`background.html`) runs in a hidden
   dedicated WebView served from `https://lwmade.ubo/` (files read from the
   installed package). A shim injected at document-start provides the
@@ -44,7 +48,11 @@ install storage and manager, but not the same runtime:
   filter lists in the Rust engine.
 - **Storage**: `chrome.storage.local` is backed by
   `storage/chrome-storage.json` inside the extension directory (atomic
-  writes). `storage.sync`, `storage.managed`, and `storage.session` are
+  writes). Values over ~1 MB serialized (uBO's compiled/selfie caches)
+  are acknowledged but not persisted — the page-side IndexedDB fast
+  cache still holds them for the session, and a cold boot simply
+  recompiles from the bundled lists. Persisting them made every
+  whole-store rewrite quadratic at boot and stalled first startup. `storage.sync`, `storage.managed`, and `storage.session` are
   deliberately absent — uBO feature-detects them and runs local-only.
 
 ### Supported in the bundled runtime

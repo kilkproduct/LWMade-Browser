@@ -24,7 +24,7 @@ Non-goals: defending against a compromised WebView provider or OS kernel; anonym
 Applied to every WebView by `WebViewConfigurator` (single choke point; verified on-device by `WebViewConfiguratorTest`):
 
 - `allowFileAccess=false`, `allowContentAccess=false`, `allowFileAccessFromFileURLs=false`, `allowUniversalAccessFromFileURLs=false`
-- **No JavaScript interfaces**: `addJavascriptInterface` is called nowhere. Pages get zero custom bridges.
+- **JavaScript interfaces**: `addJavascriptInterface` is used only by the extension host (`ExtensionRuntime`) — on the bundled uBO background WebView (synthetic origin `https://lwmade.ubo`, serving only the extension's own files) and on tab WebViews only while a user extension's content script is active, gated by a per-tab nonce plus a content-call allowlist. Ordinary pages with no extension active get no bridge object.
 - `mixedContentMode=MIXED_CONTENT_NEVER_ALLOW`
 - `javaScriptCanOpenWindowsAutomatically=false`, multiple windows unsupported
 - `mediaPlaybackRequiresUserGesture=true`
@@ -61,7 +61,7 @@ Omnibox/navigation hardening (`UrlResolver`, `LwmadeWebViewClient`): `javascript
 
 - App-private directories; `allowBackup=false` plus `data_extraction_rules.xml`/`backup_rules.xml` excluding all domains from cloud backup and device transfer.
 - SQLite access is parameterised (no string-built SQL with user data; LIKE searches escape `%`/`_`).
-- No sensitive data is logged. Console messages from pages are dropped (`onConsoleMessage` returns false).
+- No sensitive data is logged. Console messages from web pages are dropped; the bundled extension's background page console is consumed host-side for boot diagnostics only.
 
 ## Known security limitations
 
