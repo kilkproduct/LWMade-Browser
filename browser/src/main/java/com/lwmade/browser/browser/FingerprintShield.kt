@@ -206,8 +206,21 @@ object FingerprintShield {
     function isPrivateIpv6(ip) {
       var s = ip.toLowerCase();
       if (s === '::1' || s === '::') { return true; }
-      if (s.indexOf('fe8') === 0 || s.indexOf('fe9') === 0 || s.indexOf('fea') === 0 || s.indexOf('feb') === 0) { return true; }
-      if (s.indexOf('fc') === 0 || s.indexOf('fd') === 0) { return true; }
+      var zone = s.indexOf('%');
+      if (zone !== -1) { s = s.slice(0, zone); }
+      if (s.indexOf('.') !== -1) {
+        // IPv4-embedded form (::ffff:a.b.c.d): decide on the embedded v4.
+        var tail = s.slice(s.lastIndexOf(':') + 1);
+        if (/^\d{1,3}(\.\d{1,3}){3}$/.test(tail)) { return isPrivateIpv4(tail); }
+        return false;
+      }
+      var first = s.split(':')[0];
+      if (first === '') { first = s.split(':')[1] || '0'; }
+      var h = parseInt(first, 16);
+      if (isNaN(h)) { return false; }
+      if ((h & 0xffc0) === 0xfe80) { return true; } // fe80::/10 link-local
+      if ((h & 0xffc0) === 0xfec0) { return true; } // fec0::/10 site-local (some stacks emit it)
+      if ((h & 0xfe00) === 0xfc00) { return true; } // fc00::/7 unique-local
       return false;
     }
     function hasPrivateAddress(text) {
@@ -216,6 +229,7 @@ object FingerprintShield {
       for (var i = 0; i < tokens.length; i++) {
         var t = tokens[i];
         if (/^\d{1,3}(\.\d{1,3}){3}$/.test(t) && isPrivateIpv4(t)) { return true; }
+        if (t.indexOf(':') !== -1 && t.indexOf('.') !== -1 && isPrivateIpv6(t)) { return true; }
         if (t.indexOf(':') >= 2 && /^[0-9a-fA-F:%]+$/.test(t) && isPrivateIpv6(t.split('%')[0])) { return true; }
       }
       return false;
@@ -227,7 +241,11 @@ object FingerprintShield {
       for (var i = 0; i < lines.length; i++) {
         var line = lines[i];
         if (line.indexOf('a=candidate:') === 0 && hasPrivateAddress(line)) { continue; }
-        kept.push(line);
+        // Kept lines must not carry a private address token either
+        // (e.g. an origin line): scrub the token, keep the line.
+        kept.push(line.replace(/(^|\s)(\d{1,3}(?:\.\d{1,3}){3})(\s|$)/g, function (m, pre, ip, post) {
+          return isPrivateIpv4(ip) ? pre + '0.0.0.0' + post : m;
+        }));
       }
       return kept.join('\r\n');
     }

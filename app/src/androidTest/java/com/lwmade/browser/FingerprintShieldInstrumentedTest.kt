@@ -117,7 +117,7 @@ class FingerprintShieldInstrumentedTest {
                           try {
                             var lns = sdp.split(/\r?\n/);
                             for (var li = 0; li < lns.length; li++) {
-                              if (lns[li].indexOf('candidate') !== -1 && rePriv.test(lns[li].replace(/a=candidate:/g, ' '))) { window.__lmRtc.localSample = lns[li].slice(0, 140); break; }
+                              if (rePriv.test(lns[li].replace(/a=candidate:/g, ' '))) { window.__lmRtc.localSample = lns[li].slice(0, 140); break; }
                             }
                             if (!window.__lmRtc.localSample) {
                               for (var lj = 0; lj < lns.length; lj++) {

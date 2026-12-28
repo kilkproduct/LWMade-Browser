@@ -88,8 +88,19 @@ class UboRuntimeInstrumentedTest {
                 tabPathLive = blocked && allowed
                 if (!tabPathLive) Thread.sleep(500)
             }
+            // Bisect diagnostic (not an assert): a main-frame verdict
+            // takes uBO's root-frame path; if even that allows, the
+            // engine never matches at all.
+            val mainFrameProbe = runtime.shouldBlock(
+                url = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+                initiatorUrl = "https://example.com/",
+                type = ResourceType.DOCUMENT,
+                isMainFrame = true,
+                method = "GET",
+                tabKey = tabKey,
+            )
             assertTrue(
-                "uBO per-tab verdict path never answered (${runtime.debugStatus})",
+                "uBO per-tab verdict path never answered (${runtime.debugStatus} mainFrameProbe=$mainFrameProbe)",
                 tabPathLive,
             )
 
