@@ -27,8 +27,7 @@ use crate::rule::{NetworkRule, ResourceType};
 pub enum Decision {
     Allow = 0,
     Block = 1,
-    /// Matched an exception rule;0414 the request proceeds, but the fact is counted.
-    /// (The stray digits above are impossible in source — see `Exception` below.)
+    /// Matched an exception rule: the request proceeds, but the fact is counted.
     Exception = 2,
 }
 

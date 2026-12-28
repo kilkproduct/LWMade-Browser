@@ -16,17 +16,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -177,7 +175,7 @@ private fun EmptyTabsState(viewModel: BrowserViewModel) {
             onClick = { viewModel.newTab(isPrivate = true) },
             modifier = Modifier.padding(top = 8.dp),
         ) {
-            Icon(Icons.Default.VisibilityOff, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
+            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
             Text("New private tab")
         }
     }
@@ -233,7 +231,7 @@ private fun BrowserToolbar(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { privacySheetOpen = true }) {
                     Icon(
-                        Icons.Default.Shield,
+                        Icons.Default.Lock,
                         contentDescription = "Privacy protection",
                         tint = if (tab.blockedCount > 0) {
                             MaterialTheme.colorScheme.primary
@@ -251,7 +249,7 @@ private fun BrowserToolbar(
                 }
                 if (tab.isPrivate) {
                     Icon(
-                        Icons.Default.VisibilityOff,
+                        Icons.Default.Lock,
                         contentDescription = "Private tab",
                         tint = MaterialTheme.colorScheme.tertiary,
                         modifier = Modifier.padding(start = 8.dp),
@@ -268,7 +266,7 @@ private fun BrowserToolbar(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { viewModel.toggleBookmark() }) {
                     Icon(
-                        if (isBookmarked) Icons.Default.Star else Icons.Default.StarBorder,
+                        Icons.Default.Star,
                         contentDescription = if (isBookmarked) "Remove bookmark" else "Bookmark this page",
                         tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     )
@@ -327,7 +325,7 @@ private fun BrowserToolbar(
                         )
                         DropdownMenuItem(
                             text = { Text("Downloads") },
-                            leadingIcon = { Icon(Icons.Default.ArrowDownward, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.Default.KeyboardArrowDown, contentDescription = null) },
                             onClick = { close(); onOpenDestination(Destination.DOWNLOADS) },
                         )
                         DropdownMenuItem(
@@ -336,7 +334,7 @@ private fun BrowserToolbar(
                         )
                         DropdownMenuItem(
                             text = { Text("Privacy dashboard") },
-                            leadingIcon = { Icon(Icons.Default.Shield, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
                             onClick = { close(); onOpenDestination(Destination.PRIVACY) },
                         )
                         DropdownMenuItem(
@@ -369,7 +367,7 @@ private fun BrowserToolbar(
                 Text("Tracking protection", style = MaterialTheme.typography.titleLarge)
                 Text(
                     when {
-                        !viewModel.settings.collectAsState().value.blockingEnabled ->
+                        !appSettings.blockingEnabled ->
                             "Ad/tracker blocking is off in Settings."
                         !viewModel.engineAvailable ->
                             "Filter engine unavailable: the native library is not present in this build, so no requests are blocked. See Privacy dashboard."

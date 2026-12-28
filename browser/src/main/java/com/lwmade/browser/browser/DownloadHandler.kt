@@ -58,7 +58,7 @@ class DownloadHandler(
             CookieManager.getInstance().getCookie(url)?.let { addRequestHeader("Cookie", it) }
             setTitle(fileName)
             setDescription(UrlUtils.hostOf(url) ?: "")
-            setDestinationInPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+            setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
             setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             setAllowedOverMetered(true)
             setAllowedOverRoaming(true)
@@ -69,6 +69,7 @@ class DownloadHandler(
 
         val recordId = repository.insert(
             DownloadRecord(
+                managerId = downloadId,
                 url = url,
                 fileName = fileName,
                 mimeType = mimeType,

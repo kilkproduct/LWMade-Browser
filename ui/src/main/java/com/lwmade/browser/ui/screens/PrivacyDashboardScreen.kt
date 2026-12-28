@@ -97,7 +97,7 @@ fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                         Text(
                             "Filter engine unavailable: this build has no native library " +
                                 "(liblwmade_core.so), so no requests are being blocked. " +
-                                "See BUILDING.md for the Rust Android build steps.",
+                                "See docs/BUILDING.md for the Rust Android build steps.",
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(top = 8.dp),
@@ -227,7 +227,7 @@ fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
             )
             Text(
                 "Only defenses Android System WebView actually supports are claimed. " +
-                    "Unsupported surfaces are listed as unsupported — see PRIVACY.md.",
+                    "Unsupported surfaces are listed as unsupported — see docs/PRIVACY.md.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -413,6 +413,3 @@ private fun queryDisplayName(context: android.content.Context, uri: Uri): String
 
 private val DATE_FORMAT = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
 
-// DefenseStatus is referenced via the model; keep the import meaningful for readers.
-@Suppress("unused")
-private val defenseStatusType: DefenseStatus? = null

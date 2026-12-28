@@ -29,7 +29,7 @@ enum class PermissionDecision { GRANT, DENY }
  *
  * Milestone 1 denies every site permission request. No permission prompt UI
  * ships yet, and denying is the safe failure mode; a prompt with per-origin
- * memory is a documented future step (see SECURITY.md). This policy is the
+ * memory is a documented future step (see docs/SECURITY.md). This policy is the
  * single decision point the WebChromeClient consults, so adding prompts
  * later does not touch the WebView plumbing.
  */
@@ -61,7 +61,7 @@ data class FingerprintDefense(
  * visit *more* unique). Brave's Chromium-level protections (canvas/WebGL
  * farbling, renderer patches) cannot be transplanted into System WebView —
  * WebView exposes no hooks for them — so they are reported as UNSUPPORTED
- * rather than faked. See PRIVACY.md for the full table.
+ * rather than faked. See docs/PRIVACY.md for the full table.
  */
 object FingerprintPolicy {
 
@@ -102,7 +102,7 @@ object FingerprintPolicy {
                 area = "User-Agent string",
                 status = DefenseStatus.PARTIAL,
                 detail = "Default WebView UA is kept (it contains device model + WebView version). " +
-                    "Overriding it would break sites and is not done by default; see PRIVACY.md.",
+                    "Overriding it would break sites and is not done by default; see docs/PRIVACY.md.",
             ),
             FingerprintDefense(
                 area = "Timezone / locale",

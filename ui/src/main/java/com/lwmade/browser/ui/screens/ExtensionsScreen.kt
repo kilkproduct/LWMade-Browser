@@ -14,7 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -96,7 +96,7 @@ fun ExtensionsScreen(
             Text(
                 "Manifest V2 compatibility layer (capability-based). Only the APIs listed " +
                     "below as Supported/Partial actually work; everything else fails with a " +
-                    "clear error. Full details in EXTENSIONS.md.",
+                    "clear error. Full details in docs/EXTENSIONS.md.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -119,7 +119,7 @@ fun ExtensionsScreen(
 
             if (extensions.isEmpty()) {
                 EmptyState(
-                    icon = { Icon(Icons.Default.Extension, contentDescription = null) },
+                    icon = { Icon(Icons.Default.AddCircle, contentDescription = null) },
                     title = "No extensions installed",
                     body = "Extensions you install appear here. You can disable or remove them at any time; " +
                         "their data stays in isolated per-extension storage.",
@@ -219,7 +219,7 @@ fun ExtensionsScreen(
             }
 
             TextButton(onClick = onOpenPrivacy, modifier = Modifier.padding(16.dp)) {
-                Text("Extension data and privacy notes are covered in the developer docs (EXTENSIONS.md).")
+                Text("Extension data and privacy notes are covered in the developer docs (docs/EXTENSIONS.md).")
             }
         }
     }

@@ -26,7 +26,7 @@ data class ExtensionManifest(
     val backgroundPage: String? = null,
     val icons: Map<String, String> = emptyMap(),
 ) {
-    /** Host permissions are match patterns such as `<all_urls>` or `*://*.example.com/*`. */
+    /** Host permissions are match patterns such as `<all_urls>` or a wildcard-host pattern. */
     val hostPermissions: List<String>
         get() = permissions.filter { it.contains("://") || it == "<all_urls>" }
 

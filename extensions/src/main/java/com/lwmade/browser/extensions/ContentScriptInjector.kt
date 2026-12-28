@@ -4,7 +4,7 @@ import android.webkit.WebView
 import java.io.File
 
 /**
- * Declarative content-script injection (PARTIAL capability, see EXTENSIONS.md).
+ * Declarative content-script injection (PARTIAL capability, see docs/EXTENSIONS.md).
  *
  * When a page finishes (or starts) loading, the browser layer asks this
  * injector to run matching scripts of enabled extensions. Restrictions:
@@ -15,7 +15,7 @@ import java.io.File
  *   paths containing `..` are rejected.
  * - Scripts run in the page's main JavaScript world. WebView has no
  *   isolated content-script world, so page scripts can observe DOM side
- *   effects — a documented reduction vs Chrome (PRIVACY.md / EXTENSIONS.md).
+ *   effects — a documented reduction vs Chrome (docs/PRIVACY.md / docs/EXTENSIONS.md).
  *   Extensions are user-trusted code; this browser never injects its own
  *   JavaScript into pages.
  *

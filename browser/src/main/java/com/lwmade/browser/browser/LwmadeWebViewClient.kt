@@ -2,8 +2,8 @@ package com.lwmade.browser.browser
 
 import android.graphics.Bitmap
 import android.net.Uri
-import android.net.http.SslErrorHandler
-import android.webkit.SslError
+import android.webkit.SslErrorHandler
+import android.net.http.SslError
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -113,6 +113,11 @@ class LwmadeWebViewClient(
         if (url != null && UrlUtils.isHttpOrHttps(url)) {
             callbacks.onVisitedHistory(url, isReload)
         }
+    }
+
+    override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+        // Never proceed past a certificate error, whatever the page is.
+        handler.cancel()
     }
 
     override fun onReceivedError(

@@ -45,7 +45,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 "Privacy",
                 "No analytics, no advertising SDKs, no accounts, no cloud sync. " +
                     "Browsing data stays on this device. Optional connections (Safe Browsing, " +
-                    "search engine, filter-list updates you trigger) are documented in PRIVACY.md.",
+                    "search engine, filter-list updates you trigger) are documented in docs/PRIVACY.md.",
             )
             AboutSection(
                 "Ad & tracker blocking",
@@ -56,7 +56,7 @@ fun AboutScreen(onBack: () -> Unit) {
             AboutSection(
                 "Extensions",
                 "A Manifest V2 compatibility layer with an explicit capability matrix. " +
-                    "Unsupported APIs return clear errors instead of pretending to work. See EXTENSIONS.md.",
+                    "Unsupported APIs return clear errors instead of pretending to work. See docs/EXTENSIONS.md.",
             )
             AboutSection(
                 "License",

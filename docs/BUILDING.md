@@ -77,7 +77,7 @@ Keystore credentials are never committed; pass them via environment/gradle prope
 
 ## Tests
 
-See [docs/TESTING.md](docs/TESTING.md) for the full matrix: Rust (`cargo test`), JVM unit tests (`testDebugUnitTest`), instrumented tests (`connectedAndroidTest`, need device/emulator), privacy audit tests, and the Python mirror harness. **Do not report a suite as passing unless you ran it there.**
+See [TESTING.md](TESTING.md) for the full matrix: Rust (`cargo test`), JVM unit tests (`testDebugUnitTest`), instrumented tests (`connectedAndroidTest`, need device/emulator), privacy audit tests, and the Python mirror harness. **Do not report a suite as passing unless you ran it there.**
 
 ## Troubleshooting
 

@@ -192,7 +192,8 @@ fn is_separator(c: char) -> bool {
 /// Lower-case only the host portion of `chars` (used with `$match-case`).
 fn lowercase_host(chars: &mut [char], url: &str) {
     if let Some((s, e)) = host_range(url) {
-        for c in &mut chars[s..e.min(chars.len())] {
+        let end = e.min(chars.len());
+        for c in &mut chars[s..end] {
             *c = c.to_ascii_lowercase();
         }
     }
@@ -286,7 +287,7 @@ pub fn pattern_matches(pattern: &str, url: &str, match_case: bool) -> bool {
 
     // Parse anchors.
     let mut body_start = 0usize;
-    let left = if pattern_chars.starts_with(&['|', '|']) {
+    let left = if pattern_chars.len() >= 2 && pattern_chars[0] == '|' && pattern_chars[1] == '|' {
         body_start = 2;
         LeftAnchor::Host
     } else if pattern_chars.first() == Some(&'|') {
@@ -383,7 +384,7 @@ mod tests {
 
     #[test]
     fn star_at_edges() {
-        assert!(m("*advertising*", "https://news.site/a/abvertising-b"));
+        assert!(m("*advertising*", "https://news.site/a/advertising-b"));
         assert!(m("ads^", "https://x.com/ads"));
         assert!(m("ads^", "https://x.com/ads/"));
         assert!(m("*", "https://anything.example/"));

@@ -46,7 +46,7 @@ android {
 }
 
 // Optional: build the Rust core for Android into app/src/main/jniLibs.
-// Requires cargo-ndk + the Android NDK (see BUILDING.md). Not run by
+// Requires cargo-ndk + the Android NDK (see docs/BUILDING.md). Not run by
 // default — `gradle buildRustCore` — so plain `./gradlew assembleDebug`
 // still works on machines without a Rust toolchain (the app then runs
 // with the filter engine reported as unavailable, never faked).

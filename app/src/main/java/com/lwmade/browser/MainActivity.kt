@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.CreationExtras
 import com.lwmade.browser.ui.BrowserApp
 import com.lwmade.browser.ui.viewmodel.BrowserViewModel
 
@@ -23,7 +24,7 @@ class MainActivity : ComponentActivity() {
     private val viewModel: BrowserViewModel by viewModels {
         object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
                 return BrowserViewModel(graph.toDependencies()) as T
             }
         }

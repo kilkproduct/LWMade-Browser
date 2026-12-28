@@ -3,7 +3,7 @@
 //! `registrable_domain` is intentionally small: it understands the common
 //! multi-part public suffixes (e.g. `co.uk`) but is **not** a full Public
 //! Suffix List implementation. That is acceptable for third-party detection
-//! in milestone 1 and is documented as a known limitation (see PRIVACY.md).
+//! in milestone 1 and is documented as a known limitation (see docs/PRIVACY.md).
 //! The Kotlin side (`UrlUtils.kt`) mirrors this exact behaviour and test
 //! vectors so both implementations agree.
 
@@ -17,7 +17,7 @@ const MULTI_PART_SUFFIXES: &[&str] = &[
 /// Character-index range `[start, end)` of the host inside `url`, if any.
 pub fn host_range(url: &str) -> Option<(usize, usize)> {
     let chars: Vec<char> = url.chars().collect();
-    let mut start = 0usize;
+    let start: usize;
 
     // Strip scheme: "scheme://" or protocol-relative "//".
     // Without an authority marker there is no host ("about:blank", "data:…"),

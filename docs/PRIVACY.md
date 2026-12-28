@@ -1,6 +1,6 @@
 # Privacy policy & behaviour
 
-This document distinguishes **verified** behaviour (readable in the shipped code / covered by a named test) from **intended** behaviour (designed, not yet proven on hardware in every environment). Where they differ, the document says so. See also [docs/NETWORK_AUDIT.md](docs/NETWORK_AUDIT.md) for the connection inventory and audit procedure.
+This document distinguishes **verified** behaviour (readable in the shipped code / covered by a named test) from **intended** behaviour (designed, not yet proven on hardware in every environment). Where they differ, the document says so. See also [NETWORK_AUDIT.md](NETWORK_AUDIT.md) for the connection inventory and audit procedure.
 
 ## Telemetry policy
 
@@ -44,7 +44,7 @@ Private-tab visits are not written to history, not bookmarked automatically, and
 
 ## WebView limitations (summary)
 
-Full detail: [docs/WEBVIEW_LIMITATIONS.md](docs/WEBVIEW_LIMITATIONS.md). Blocking via `shouldInterceptRequest` misses service-worker, cached, native and (build-dependent) WebSocket traffic; cosmetic rules are not applied; request types are inferred. No coverage percentage is claimed anywhere.
+Full detail: [WEBVIEW_LIMITATIONS.md](WEBVIEW_LIMITATIONS.md). Blocking via `shouldInterceptRequest` misses service-worker, cached, native and (build-dependent) WebSocket traffic; cosmetic rules are not applied; request types are inferred. No coverage percentage is claimed anywhere.
 
 ## Safe Browsing configuration
 
@@ -90,4 +90,4 @@ Filter lists themselves (EasyList etc.) are community data fetched from their pu
 
 ## Verification status
 
-- Executed in the authoring environment: the Python mirror of the Rust matcher (51/51 vectors, `tools/verify_filter_logic.py`) and static audits (manifest permission test logic, source inspection). Rust `cargo test`, Gradle unit tests and instrumented tests are **written and CI-wired but were not executable in the toolchain-less authoring sandbox**; run them per [docs/TESTING.md](docs/TESTING.md) before quoting results. Nothing in this document claims a test passed that did not run.
+- Executed in the authoring environment: the Python mirror of the Rust matcher (51/51 vectors, `tools/verify_filter_logic.py`) and static audits (manifest permission test logic, source inspection). Rust `cargo test` and the Gradle JVM unit tests are **written and CI-wired, and passed in CI run 52253957983 (2026-12-28)**; instrumented tests still await a device run. See [TESTING.md](TESTING.md). Nothing in this document claims a test passed that did not run.

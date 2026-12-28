@@ -176,7 +176,7 @@ class BrowserDatabase(context: Context) :
     fun clearHistory(): Int = writableDatabase.delete("history", null, null)
 
     fun historyCount(): Long =
-        readableDatabase.query("SELECT COUNT(*) FROM history", null).use { c ->
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM history", null).use { c ->
             if (c.moveToFirst()) c.getLong(0) else 0L
         }
 
@@ -226,6 +226,7 @@ class BrowserDatabase(context: Context) :
         put("status", record.status.name)
         put("local_uri", record.localUri)
         put("started_at", record.startedAtEpochMs)
+        put("manager_id", record.managerId)
     }
 
     private fun cursorToDownload(c: android.database.Cursor) = DownloadRecord(
@@ -238,6 +239,7 @@ class BrowserDatabase(context: Context) :
         status = runCatching { DownloadStatus.valueOf(c.getString(6)) }.getOrElse { DownloadStatus.UNKNOWN },
         localUri = if (c.isNull(7)) null else c.getString(7),
         startedAtEpochMs = c.getLong(8),
+        managerId = c.getLong(9),
     )
 
     companion object {

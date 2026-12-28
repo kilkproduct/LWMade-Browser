@@ -14,4 +14,4 @@ Spec §10 suggests SQLite (bookmarks/history/metadata), DataStore (preferences),
 Three small tables do not justify Room's codegen/annotation-processing and its version coupling; framework SQLite is auditable line-by-line (important for a privacy-sensitive schema) and has zero build-time code generation. Repositories keep call-sites IO-dispatched and testable. If schema complexity grows (FTS search, migrations chains), revisit Room deliberately.
 
 ## Privacy consequences
-App-private storage + `allowBackup=false`/extraction exclusions keep browsing data off cloud backup. History is capped (10,000 rows) to bound footprint on low-end devices. Private-tab data never reaches these stores (enforced at call sites, documented in PRIVACY.md limits).
+App-private storage + `allowBackup=false`/extraction exclusions keep browsing data off cloud backup. History is capped (10,000 rows) to bound footprint on low-end devices. Private-tab data never reaches these stores (enforced at call sites, documented in `../PRIVACY.md` limits).

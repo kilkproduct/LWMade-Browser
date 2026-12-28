@@ -10,7 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -72,7 +72,7 @@ fun HistoryScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
 
         if (entries.isEmpty()) {
             EmptyState(
-                icon = { Icon(Icons.Default.History, contentDescription = null) },
+                icon = { Icon(Icons.Default.DateRange, contentDescription = null) },
                 title = if (query.isBlank()) "No history yet" else "No matches",
                 body = if (query.isBlank()) {
                     "Pages you visit in normal tabs appear here. Private tabs are never recorded."

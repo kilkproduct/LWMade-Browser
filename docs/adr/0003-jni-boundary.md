@@ -17,4 +17,4 @@ Spec §3: Rust for filtering/privacy rules via a "small and well-defined" Kotlin
 - Passing entire rule databases per check: allocation churn on the intercept path.
 
 ## Consequences
-The contract table in ARCHITECTURE.md is the whole surface; changing it requires editing both files (named together in each file's header) and both test suites (Rust unit tests + Kotlin code-mapping tests + on-device JNI test).
+The contract table in `../ARCHITECTURE.md` is the whole surface; changing it requires editing both files (named together in each file's header) and both test suites (Rust unit tests + Kotlin code-mapping tests + on-device JNI test).
