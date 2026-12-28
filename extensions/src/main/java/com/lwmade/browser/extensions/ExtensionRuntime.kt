@@ -1818,9 +1818,9 @@ class ExtensionRuntime(
         private val ENGINE_DIAG_KICK = """
             (function(){
               var run=function(){
-                return import('./js/static-net-filtering.js').then(function(m){
+                return import(location.origin + '/js/static-net-filtering.js').then(function(m){
                   var snfe=m.default;
-                  return import('./js/filtering-context.js').then(function(fm){
+                  return import(location.origin + '/js/filtering-context.js').then(function(fm){
                     var FC=fm.FilteringContext;
                     var U='https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js';
                     function probe(type,mods){
@@ -1835,11 +1835,11 @@ class ExtensionRuntime(
                         return r+(ld?':'+ld.slice(0,50):'');
                       }catch(e){ return 'ERR:'+String(e&&e.message||e).slice(0,40); }
                     }
-                    window.__lwmadeDiag='script='+probe('script')+' other='+probe('other')+' docExact='+probe('main_frame',3)+' noType3='+probe('no_type',3)+' notReady='+snfe.notReady+' buckets='+(snfe.bitsToBucket?snfe.bitsToBucket.size:'?')+' canWASM='+(window.vAPI?String(window.vAPI.canWASM):'?')+' uaChrome='+(/Chrome\//.test(navigator.userAgent)?'1':'0');
+                    window.__lwmadeDiag='script='+probe('script')+' other='+probe('other')+' docExact='+probe('main_frame',3)+' noType3='+probe('no_type',3)+' notReady='+snfe.notReady+' buckets='+(snfe.bitsToBucket?snfe.bitsToBucket.size:'?')+' canWASM='+(window.vAPI?String(window.vAPI.canWASM):'?')+' uaChrome='+(/Chrome\//.test(navigator.userAgent)?'1':'0')+' href='+location.href;
                   });
                 });
               };
-              run().catch(function(e){ window.__lwmadeDiag='err='+String(e&&e.message||e).slice(0,150); });
+              run().catch(function(e){ window.__lwmadeDiag='err='+String(e&&e.message||e).slice(0,240); });
               return 'kicked';
             })()
         """.trimIndent()
