@@ -21,6 +21,9 @@ jobs:
   navigation-smoke:
     name: Navigation smoke (API 35 emulator)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -141,31 +144,55 @@ jobs:
             grep -i -A 6 "Fatal signal" privacy-logcat.txt | head -n 60 || true
             echo "PRIVACY-TESTS-DONE"
 
-      # Publish whatever the emulator steps left on disk, as annotations
-      # (job summaries are not retrievable via the REST API from here).
-      # Step conclusion is derived here so the job fails iff a suite failed
-      # or diagnostics are missing, without depending on emulator-step
-      # exit-code propagation.
+      # Publish diagnostics as a PR comment (job summaries/annotations are
+      # not reliably retrievable via API; comments are). Straight-line shell
+      # only: every failure-prone command is guarded, verdict computed last.
       - name: Publish diagnostics and verdict
         if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set +e
+          set +o pipefail
           FAIL=0
-          emit() { clean=$(printf '%s' "$2" | sed 's/%/%25/g; s/\r//g' | cut -c1-240); echo "::error title=$1::$clean"; }
+          DIAG=/tmp/diag.md
+          : > "$DIAG"
+          echo "## Emulator diagnostics (run $GITHUB_RUN_ID)" >> "$DIAG"
+          echo "" >> "$DIAG"
           for f in app-gradle.log privacy-gradle.log app-logcat.txt privacy-logcat.txt; do
-            if [ -f "$f" ]; then emit "Diag" "$f present $(wc -c < "$f") bytes"; else emit "Diag" "$f MISSING"; FAIL=1; fi
-          done
-          for x in app/build/outputs/androidTest-results/connected/debug/*.xml privacy/build/outputs/androidTest-results/connected/debug/*.xml; do
-            [ -f "$x" ] || continue
-            emit "JUnitFile" "$x"
-            grep -o 'testsuite name="[^"]*" tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' "$x" | head -n 2 | while IFS= read -r line; do emit "JUnitSuite" "$line"; done
-            grep -o '<testcase name="[^"]*"' "$x" | head -n 10 | while IFS= read -r line; do emit "JUnitCase" "$line"; done
-          done
-          grep -l "<failure" app/build/outputs/androidTest-results/connected/debug/*.xml privacy/build/outputs/androidTest-results/connected/debug/*.xml >/dev/null 2>&1 && FAIL=1
-          grep -h -o 'message="[^"]*"' app/build/outputs/androidTest-results/connected/debug/*.xml privacy/build/outputs/androidTest-results/connected/debug/*.xml 2>/dev/null | head -n 8 | while IFS= read -r line; do emit "JUnitFail" "$line"; done
-          grep -h "FAILED\|tests completed\|error:" app-gradle.log privacy-gradle.log 2>/dev/null | head -n 10 | while IFS= read -r line; do emit "Gradle" "$line"; done
-          grep -i -h "FATAL EXCEPTION\|Fatal signal" app-logcat.txt privacy-logcat.txt 2>/dev/null | head -n 6 | while IFS= read -r line; do emit "Crash" "$line"; done
-          emit "Verdict" "FAIL=$FAIL"
+            if [ -f "$f" ]; then echo "- $f present" >> "$DIAG"; else echo "- $f MISSING" >> "$DIAG"; FAIL=1; fi
+          done || true
+          echo "" >> "$DIAG"
+          echo "### JUnit XML: suites and cases" >> "$DIAG"
+          grep -h "<testsuite " app/build/outputs/androidTest-results/connected/debug/*.xml privacy/build/outputs/androidTest-results/connected/debug/*.xml >> "$DIAG" 2>/dev/null || true
+          grep -h -o 'testcase name="[^"]*"' app/build/outputs/androidTest-results/connected/debug/*.xml privacy/build/outputs/androidTest-results/connected/debug/*.xml >> "$DIAG" 2>/dev/null || true
+          echo "" >> "$DIAG"
+          echo "### JUnit failures" >> "$DIAG"
+          echo '```' >> "$DIAG"
+          grep -h -A 15 "<failure" app/build/outputs/androidTest-results/connected/debug/*.xml privacy/build/outputs/androidTest-results/connected/debug/*.xml >> "$DIAG" 2>/dev/null || echo "(no failure elements)" >> "$DIAG"
+          echo '```' >> "$DIAG"
+          echo "" >> "$DIAG"
+          echo "### Gradle logs (tail)" >> "$DIAG"
+          echo '```' >> "$DIAG"
+          tail -n 35 app-gradle.log >> "$DIAG" 2>/dev/null || echo "app-gradle.log missing" >> "$DIAG"
+          tail -n 35 privacy-gradle.log >> "$DIAG" 2>/dev/null || echo "privacy-gradle.log missing" >> "$DIAG"
+          echo '```' >> "$DIAG"
+          echo "" >> "$DIAG"
+          echo "### Logcat fatal extracts" >> "$DIAG"
+          echo '```' >> "$DIAG"
+          grep -i -A 25 "FATAL EXCEPTION" app-logcat.txt privacy-logcat.txt >> "$DIAG" 2>/dev/null | head -n 120 || true
+          grep -i -A 6 "Fatal signal" app-logcat.txt privacy-logcat.txt >> "$DIAG" 2>/dev/null | head -n 80 || true
+          echo '```' >> "$DIAG"
+          if grep -q "<failure" app/build/outputs/androidTest-results/connected/debug/*.xml 2>/dev/null; then FAIL=1; fi
+          if grep -q "<failure" privacy/build/outputs/androidTest-results/connected/debug/*.xml 2>/dev/null; then FAIL=1; fi
+          if grep -q "FAILED" app-gradle.log 2>/dev/null; then FAIL=1; fi
+          if grep -q "FAILED" privacy-gradle.log 2>/dev/null; then FAIL=1; fi
+          echo "" >> "$DIAG"
+          echo "VERDICT_FAIL=$FAIL" >> "$DIAG"
+          cat "$DIAG"
+          if [ "$FAIL" = "1" ] && [ "${{ github.event_name }}" = "pull_request" ]; then
+            gh pr comment "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --body-file "$DIAG" || true
+          fi
           exit $FAIL
 
       - name: Upload instrumentation reports
