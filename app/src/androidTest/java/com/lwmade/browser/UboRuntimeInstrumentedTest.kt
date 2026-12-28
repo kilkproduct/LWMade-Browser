@@ -86,7 +86,7 @@ class UboRuntimeInstrumentedTest {
                     tabKey = tabKey,
                 ) == false
                 tabPathLive = blocked && allowed
-                if (!tabPathLive) Thread.sleep(250)
+                if (!tabPathLive) Thread.sleep(500)
             }
             assertTrue(
                 "uBO per-tab verdict path never answered (${runtime.debugStatus})",

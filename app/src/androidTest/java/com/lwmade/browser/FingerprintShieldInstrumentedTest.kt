@@ -92,9 +92,10 @@ class FingerprintShieldInstrumentedTest {
                 webView,
                 """
                 (function(){
-                  window.__lmRtc = { candidates: [], done: false, error: '', offerHasPrivate: false, candidatesHasPrivate: false, localDescHasPrivate: false };
+                  window.__lmRtc = { candidates: [], done: false, error: '', offerHasPrivate: false, candidatesHasPrivate: false, localDescHasPrivate: false, wrapped: false, blockedIce: -1, candidateCount: -1, sample: '' };
                   var rePriv = /(^|\s)(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+)(\s|$)/;
                   try {
+                    window.__lmRtc.wrapped = !!window.__lwmadeFpRtcPatched;
                     var pc = new RTCPeerConnection({ iceServers: [] });
                     pc.onicecandidate = function (e) {
                       if (e.candidate) { window.__lmRtc.candidates.push(e.candidate.candidate); }
@@ -111,6 +112,9 @@ class FingerprintShieldInstrumentedTest {
                           window.__lmRtc.candidatesHasPrivate = priv;
                           window.__lmRtc.localDescHasPrivate = rePriv.test(sdp.replace(/a=candidate:/g, ' '));
                           window.__lmRtc.hasPrivate = priv || window.__lmRtc.localDescHasPrivate;
+                          window.__lmRtc.blockedIce = window.__lwmadeFpBlockedIce || 0;
+                          window.__lmRtc.candidateCount = window.__lmRtc.candidates.length;
+                          window.__lmRtc.sample = (window.__lmRtc.candidates[0] || '').substring(0, 120);
                           window.__lmRtc.done = true;
                         }, 4000);
                       })
@@ -133,12 +137,16 @@ class FingerprintShieldInstrumentedTest {
             var offerHasPrivate = true
             var candidatesHasPrivate = true
             var localDescHasPrivate = true
+            var diagWrapped = false
+            var diagBlockedIce = -1
+            var diagCandidateCount = -1
+            var diagSample = ""
             val deadline = System.currentTimeMillis() + 30_000
             while (!done && System.currentTimeMillis() < deadline) {
                 Thread.sleep(500)
                 val poll = evalOnMain(
                     webView,
-                    "JSON.stringify({done: window.__lmRtc.done, hasPrivate: !!window.__lmRtc.hasPrivate, offerHasPrivate: !!window.__lmRtc.offerHasPrivate, candidatesHasPrivate: !!window.__lmRtc.candidatesHasPrivate, localDescHasPrivate: !!window.__lmRtc.localDescHasPrivate, error: window.__lmRtc.error || ''})",
+                    "JSON.stringify({done: window.__lmRtc.done, hasPrivate: !!window.__lmRtc.hasPrivate, offerHasPrivate: !!window.__lmRtc.offerHasPrivate, candidatesHasPrivate: !!window.__lmRtc.candidatesHasPrivate, localDescHasPrivate: !!window.__lmRtc.localDescHasPrivate, wrapped: !!window.__lmRtc.wrapped, blockedIce: window.__lmRtc.blockedIce, candidateCount: window.__lmRtc.candidateCount, sample: window.__lmRtc.sample, error: window.__lmRtc.error || ''})",
                 )
                 val obj = JSONObject(poll ?: "{}")
                 done = obj.optBoolean("done")
@@ -146,13 +154,19 @@ class FingerprintShieldInstrumentedTest {
                 offerHasPrivate = obj.optBoolean("offerHasPrivate", true)
                 candidatesHasPrivate = obj.optBoolean("candidatesHasPrivate", true)
                 localDescHasPrivate = obj.optBoolean("localDescHasPrivate", true)
+                diagWrapped = obj.optBoolean("wrapped")
+                diagBlockedIce = obj.optInt("blockedIce", -1)
+                diagCandidateCount = obj.optInt("candidateCount", -1)
+                diagSample = obj.optString("sample")
                 if (done) {
                     assertTrue("rtc error: ${obj.optString("error")}", obj.optString("error").isEmpty())
                 }
             }
             assertTrue("rtc gathering should finish", done)
             assertFalse(
-                "private ICE candidates must be filtered from icecandidate events",
+                "private ICE candidates must be filtered from icecandidate events " +
+                    "(wrapped=$diagWrapped blockedIce=$diagBlockedIce " +
+                    "count=$diagCandidateCount sample=$diagSample)",
                 candidatesHasPrivate,
             )
             assertFalse(

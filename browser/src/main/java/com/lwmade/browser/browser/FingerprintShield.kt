@@ -270,6 +270,7 @@ object FingerprintShield {
           var origAddFinal = pc.addEventListener.bind(pc);
           origAddFinal('icecandidate', function (ev) {
             if (!candidateAllowed(ev)) {
+              window.__lwmadeFpBlockedIce = (window.__lwmadeFpBlockedIce || 0) + 1;
               try { ev.stopImmediatePropagation(); } catch (e) {}
             }
           }, true);
@@ -368,7 +369,9 @@ object FingerprintShield {
         Object.keys(OrigPC).forEach(function (k) { WrappedPC[k] = OrigPC[k]; });
         if (OrigPC.generateCertificate) { WrappedPC.generateCertificate = OrigPC.generateCertificate; }
       } catch (e) {}
+      WrappedPC.__lwmadeFp = true;
       window.RTCPeerConnection = WrappedPC;
+      window.__lwmadeFpRtcPatched = (window.RTCPeerConnection === WrappedPC);
       if (window.webkitRTCPeerConnection) { window.webkitRTCPeerConnection = WrappedPC; }
     }
   } catch (e) { /* never break the page for a privacy patch */ }

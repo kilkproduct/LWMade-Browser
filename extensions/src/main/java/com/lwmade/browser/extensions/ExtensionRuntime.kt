@@ -1688,7 +1688,12 @@ class ExtensionRuntime(
         private const val SHIM_CONTENT_ASSET = "ubo-shim/content.js"
         private const val MAX_CACHE_ENTRIES = 4096
         private const val MAX_BG_RESTARTS = 3
-        private const val DECISION_TIMEOUT_MS = 80L
+        // Blocking-webRequest semantics require waiting for the verdict;
+        // 80ms proved far too tight against a busy renderer (most evals
+        // timed out fail-open, silently discarding uBO's answers).
+        // 500ms bounds the per-request stall while letting real verdicts
+        // land; timeout still fails open.
+        private const val DECISION_TIMEOUT_MS = 500L
         private const val SUSPEND_WINDOW_MS = 20_000L
         private const val READY_PROBE_INTERVAL_MS = 500L
 
