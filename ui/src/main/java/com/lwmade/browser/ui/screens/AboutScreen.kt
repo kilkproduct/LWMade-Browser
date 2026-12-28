@@ -62,7 +62,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 "License",
                 "LWMade Browser is free software under the GNU General Public License v3.0 (see LICENSE). " +
                     "The filter engine interface is designed to also accommodate Brave's adblock-rust " +
-                    "(MPL-2.0) — see docs/adr/0002-adblock-rust-evaluation.md.",
+                    "(MPL-2.0). See docs/adr/0002-adblock-rust-evaluation.md.",
             )
             AboutSection(
                 "Known limitations",
@@ -80,7 +80,7 @@ private fun AboutSection(title: String, body: String) {
         title,
         style = MaterialTheme.typography.titleMedium,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+        modifier = Modifier.padding(top = 24.dp, bottom = 6.dp),
     )
     Text(body, style = MaterialTheme.typography.bodyMedium)
 }

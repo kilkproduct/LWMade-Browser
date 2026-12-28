@@ -1,6 +1,13 @@
 package com.lwmade.browser.ui
 
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -15,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import com.lwmade.browser.ui.components.BrowserScreen
 import com.lwmade.browser.ui.screens.AboutScreen
 import com.lwmade.browser.ui.screens.BookmarksScreen
@@ -26,6 +34,7 @@ import com.lwmade.browser.ui.screens.SettingsScreen
 import com.lwmade.browser.ui.screens.TabsScreen
 import com.lwmade.browser.ui.theme.LwmadeTheme
 import com.lwmade.browser.ui.viewmodel.BrowserViewModel
+import java.text.NumberFormat
 
 /** Top-level destinations. Every entry renders a real, functional screen. */
 enum class Destination {
@@ -45,6 +54,16 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     var destination by remember { mutableStateOf(Destination.BROWSER) }
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    // Respect the system animator-duration scale: with animations off in
+    // system settings, destination changes stay instant (reduced motion).
+    val reducedMotion = remember {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) == 0f
+    }
     LaunchedEffect(message) {
         message?.let { text ->
             snackbarHostState.showSnackbar(text)
@@ -69,7 +88,27 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                     .fillMaxSize()
                     .padding(padding),
             ) {
-                when (destination) {
+                AnimatedContent(
+                    targetState = destination,
+                    transitionSpec = {
+                        // 200ms crossfade between secondary screens. Switching
+                        // to/from the browser is instant: the WebView is
+                        // reparented during composition, and fading that
+                        // handoff would blank the outgoing page mid-fade.
+                        val duration = if (reducedMotion ||
+                            initialState == Destination.BROWSER ||
+                            targetState == Destination.BROWSER
+                        ) {
+                            0
+                        } else {
+                            200
+                        }
+                        (fadeIn(tween(duration)) togetherWith fadeOut(tween(duration)))
+                            .using(SizeTransform(clip = false))
+                    },
+                    label = "destination",
+                ) { dest ->
+                when (dest) {
                     Destination.BROWSER -> BrowserScreen(
                         viewModel = viewModel,
                         onOpenDestination = { destination = it },
@@ -106,6 +145,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                     )
                     Destination.ABOUT -> AboutScreen(onBack = { openBrowser() })
                 }
+                }
             }
         }
 
@@ -117,12 +157,16 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 text = {
                     androidx.compose.material3.Text(
                         "Download from $host?\n${pending.mimeType ?: "Unknown type"}" +
-                            if (pending.contentLength > 0) " · ${pending.contentLength} bytes" else "",
+                            if (pending.contentLength > 0) {
+                                " · ${NumberFormat.getIntegerInstance().format(pending.contentLength)} bytes"
+                            } else {
+                                ""
+                            },
                     )
                 },
                 confirmButton = {
                     androidx.compose.material3.TextButton(onClick = { viewModel.confirmPendingDownload() }) {
-                        androidx.compose.material3.Text("Download")
+                        androidx.compose.material3.Text("Start download")
                     }
                 },
                 dismissButton = {

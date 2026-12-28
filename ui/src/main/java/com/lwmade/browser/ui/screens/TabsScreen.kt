@@ -1,12 +1,16 @@
 package com.lwmade.browser.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -29,6 +33,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lwmade.browser.browser.TabState
@@ -67,23 +73,17 @@ fun TabsScreen(
         }
 
         if (tabs.isEmpty()) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text("No open tabs", style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    "Tap + to open one.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-                Button(
-                    onClick = { viewModel.newTab(isPrivate = false); onDone() },
-                    modifier = Modifier.padding(top = 16.dp),
-                ) { Text("New tab") }
-            }
+            EmptyState(
+                icon = { Icon(Icons.Default.List, contentDescription = null, modifier = Modifier.size(34.dp)) },
+                title = "No open tabs",
+                body = "Open a tab to start browsing.",
+                action = {
+                    Button(
+                        onClick = { viewModel.newTab(isPrivate = false); onDone() },
+                        shape = MaterialTheme.shapes.medium,
+                    ) { Text("New tab") }
+                },
+            )
             return
         }
 
@@ -117,79 +117,105 @@ private fun TabCard(
     onClick: () -> Unit,
     onClose: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .semantics { selected = isActive }
             .combinedClickable(onClick = onClick),
-        colors = if (isActive) {
-            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-        } else {
-            CardDefaults.cardColors()
-        },
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = if (isActive) scheme.primaryContainer else scheme.surfaceContainerLow,
+        ),
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = tab.displayTitle,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                TabMonogram(tab, isActive)
+                Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
+                    Text(
+                        text = tab.displayTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = UrlUtils.displayUrl(tab.url).ifBlank { "New Tab" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 IconButton(onClick = onClose) {
                     Icon(Icons.Default.Close, contentDescription = "Close tab: ${tab.displayTitle}")
                 }
             }
-            Text(
-                text = UrlUtils.displayUrl(tab.url).ifBlank { "New Tab" },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(
-                modifier = Modifier.padding(top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (tab.isPrivate) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Default.Lock,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.padding(end = 4.dp),
-                        )
+            if (tab.isPrivate || tab.blockedCount > 0 || isActive) {
+                Row(
+                    modifier = Modifier.padding(top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (tab.isPrivate) {
                         Text(
                             "Private",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.tertiary,
+                            color = scheme.tertiary,
                         )
                     }
-                }
-                if (tab.blockedCount > 0) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Default.Lock,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(end = 4.dp),
-                        )
+                    if (tab.blockedCount > 0) {
                         Text(
                             "${tab.blockedCount} blocked",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = scheme.primary,
+                        )
+                    }
+                    if (isActive) {
+                        Text(
+                            "Current",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.primary,
                         )
                     }
                 }
-                if (isActive) {
-                    Text(
-                        "Current",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
             }
+        }
+    }
+}
+
+/**
+ * 40dp identity medallion for a tab (no favicons are persisted): a lock for
+ * private tabs, otherwise the title's initial. The active tab's medallion
+ * uses the primary fill, and the card also carries a "Current" text label,
+ * so the active state never relies on color alone.
+ */
+@Composable
+private fun TabMonogram(tab: TabState, isActive: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    val background = when {
+        tab.isPrivate -> scheme.tertiaryContainer
+        isActive -> scheme.primary
+        else -> scheme.surfaceContainerHighest
+    }
+    Box(
+        modifier = Modifier.size(40.dp).background(background, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (tab.isPrivate) {
+            Icon(
+                Icons.Default.Lock,
+                contentDescription = null,
+                tint = scheme.onTertiaryContainer,
+                modifier = Modifier.size(20.dp),
+            )
+        } else {
+            val initial = tab.displayTitle.firstOrNull { it.isLetterOrDigit() }
+                ?.uppercaseChar()?.toString() ?: "?"
+            Text(
+                initial,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (isActive) scheme.onPrimary else scheme.onSurfaceVariant,
+            )
         }
     }
 }
