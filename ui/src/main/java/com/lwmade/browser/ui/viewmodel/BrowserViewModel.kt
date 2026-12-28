@@ -285,7 +285,7 @@ class BrowserViewModel(
 
             override fun onReceivedFavicon(icon: Bitmap?) {
                 // Favicons are not persisted in milestone 1 (no bitmap storage);
-                // the tab switcher falls back to title/initials. Documented in PRIVACY.md.
+                // the tab switcher falls back to title/initials. Documented in docs/PRIVACY.md.
             }
 
             override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
@@ -423,7 +423,13 @@ class BrowserViewModel(
 
     fun refreshHistory(query: String = "") {
         viewModelScope.launch {
-            _historyEntries.value = if (query.isB
+            _historyEntries.value = if (query.isBlank()) {
+                deps.historyRepository.recent(limit = 200)
+            } else {
+                deps.historyRepository.search(query)
+            }
+        }
+    }
 
     fun deleteHistoryEntry(entry: HistoryEntry) {
         viewModelScope.launch {
@@ -552,6 +558,7 @@ class BrowserViewModel(
 
     private fun refreshEngineStats() {
         _engineStats.value = deps.filterEngine.stats()
+        _ruleCount.value = deps.filterEngine.ruleCount()
     }
 
     fun refreshFilterLists() {
@@ -794,14 +801,6 @@ class BrowserViewModel(
                     return trimmed.removePrefix("! Title:").trim().ifBlank { null }
                 }
                 if (trimmed.isNotEmpty() && !trimmed.startsWith('!') && !trimmed.startsWith('[')) break
-            }
-            return null
-        }
-
-        private const val MAX_LIST_BYTES = 12 * 1024 * 1024
-    }
-}
-med.startsWith('!') && !trimmed.startsWith('[')) break
             }
             return null
         }

@@ -9,8 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,7 +37,7 @@ fun BookmarksScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
 
         if (bookmarks.isEmpty()) {
             EmptyState(
-                icon = { Icon(Icons.Default.Bookmark, contentDescription = null) },
+                icon = { Icon(Icons.Default.Star, contentDescription = null) },
                 title = "No bookmarks yet",
                 body = "Tap the star in the toolbar while viewing a page to save it here.",
             )

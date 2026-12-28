@@ -21,7 +21,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "LWMadeBrowser"
 
-// Module layout (see ARCHITECTURE.md and ADR-0001):
+// Module layout (see docs/ARCHITECTURE.md and ADR-0001):
 // :app         Android application entry point and dependency wiring.
 // :ui          Jetpack Compose interface (depends on the modules below).
 // :browser     WebView lifecycle, tabs, navigation, downloads.

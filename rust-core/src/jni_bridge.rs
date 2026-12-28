@@ -37,9 +37,9 @@ fn engine_ref<'a>(handle: jlong) -> Option<&'a FilterEngine> {
     }
 }
 
-fn arg_string(env: &JNIEnv, value: &JString) -> String {
+fn arg_string(env: &mut JNIEnv, value: &JString) -> String {
     match env.get_string(value) {
-        Ok(s) => s.to_str().map(|t| t.to_owned()).unwrap_or_default(),
+        Ok(s) => String::from(s),
         Err(_) => String::new(),
     }
 }
@@ -78,12 +78,12 @@ pub extern "system" fn Java_com_lwmade_browser_privacy_RustFilterEngine_nativeDe
 /// Returns `loaded=<n>;exceptions=<n>;cosmetic=<n>;unsupported=<n>;invalid=<n>`.
 #[no_mangle]
 pub extern "system" fn Java_com_lwmade_browser_privacy_RustFilterEngine_nativeLoadRules(
-    env: JNIEnv,
+    mut env: JNIEnv,
     _this: JObject,
     handle: jlong,
     text: JString,
 ) -> jstring {
-    let text = arg_string(&env, &text);
+    let text = arg_string(&mut env, &text);
     let summary = run(
         || match engine_mut(handle) {
             Some(engine) => {
@@ -104,15 +104,15 @@ pub extern "system" fn Java_com_lwmade_browser_privacy_RustFilterEngine_nativeLo
 /// Returns 0 = allow, 1 = block, 2 = exception (allow; counted separately).
 #[no_mangle]
 pub extern "system" fn Java_com_lwmade_browser_privacy_RustFilterEngine_nativeCheck(
-    env: JNIEnv,
+    mut env: JNIEnv,
     _this: JObject,
     handle: jlong,
     url: JString,
     source_url: JString,
     request_type: jint,
 ) -> jint {
-    let url = arg_string(&env, &url);
-    let source_url = arg_string(&env, &source_url);
+    let url = arg_string(&mut env, &url);
+    let source_url = arg_string(&mut env, &source_url);
     let rt = ResourceType::from_code(request_type);
     run(
         || match engine_ref(handle) {
@@ -170,7 +170,14 @@ pub extern "system" fn Java_com_lwmade_browser_privacy_RustFilterEngine_nativeRe
     _this: JObject,
     handle: jlong,
 ) {
-    let _ = run(|| engine_ref(handle).map(|e| e.reset_stats()), ());
+    let _ = run(
+        || {
+            if let Some(engine) = engine_ref(handle) {
+                engine.reset_stats();
+            }
+        },
+        (),
+    );
 }
 
 /// `nativeClear(handle: Long)` — removes all rules (statistics are kept).
@@ -180,5 +187,12 @@ pub extern "system" fn Java_com_lwmade_browser_privacy_RustFilterEngine_nativeCl
     _this: JObject,
     handle: jlong,
 ) {
-    let _ = run(|| engine_mut(handle).map(|e| e.clear()), ());
+    let _ = run(
+        || {
+            if let Some(engine) = engine_mut(handle) {
+                engine.clear();
+            }
+        },
+        (),
+    );
 }

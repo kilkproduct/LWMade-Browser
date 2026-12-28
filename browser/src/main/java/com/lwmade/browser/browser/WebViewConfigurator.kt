@@ -19,9 +19,9 @@ import com.lwmade.browser.privacy.PrivacyConfig
  * - DOM storage stays enabled (required by most sites); it is per-site data
  *   the user can clear. IndexedDB is not separately exposed by WebView.
  * - Safe Browsing is left on by default (essential security feature) unless
- *   the user turns it off in Settings; see PRIVACY.md for what it sends.
+ *   the user turns it off in Settings; see docs/PRIVACY.md for what it sends.
  * - The default User-Agent is kept. Strings in it (device model, WebView
- *   version) are a documented fingerprinting exposure; see PRIVACY.md.
+ *   version) are a documented fingerprinting exposure; see docs/PRIVACY.md.
  * - Desktop mode is a per-tab UA switch handled by the caller, off by default.
  */
 object WebViewConfigurator {
@@ -45,8 +45,8 @@ object WebViewConfigurator {
             displayZoomControls = false
         }
 
-        // API 26+ (our minSdk is 26): runtime toggle for Safe Browsing.
-        WebView.setSafeBrowsingEnabled(webView.context, config.safeBrowsingEnabled)
+        // Safe Browsing toggle (WebSettings API; minSdk is 26).
+        webView.settings.safeBrowsingEnabled = config.safeBrowsingEnabled
 
         CookieManager.getInstance().apply {
             setAcceptCookie(true) // first-party cookies: required by most sites

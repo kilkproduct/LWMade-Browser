@@ -39,7 +39,7 @@ Dependency direction is acyclic: `:app → :ui → {:browser, :extensions} → :
 | `:storage` | SQLite/DataStore/files | `BrowserDatabase`, repositories, `SettingsRepository`, `FilterListStore` |
 | `rust-core/` | Filter parsing/matching/classification + persistence format | `FilterEngine`, `parser`, `rule` (matcher), `url_utils`, `jni_bridge` |
 
-ADRs in [docs/adr/](docs/adr/) record the reasoning: 0001 module layout, 0002 adblock-rust evaluation, 0003 JNI boundary, 0004 storage choices, 0005 manual DI/no navigation library.
+ADRs in [adr/](adr/) record the reasoning: 0001 module layout, 0002 adblock-rust evaluation, 0003 JNI boundary, 0004 storage choices, 0005 manual DI/no navigation library.
 
 ## Kotlin/Rust integration
 
@@ -66,7 +66,7 @@ The engine interface mirrors Brave `adblock-rust` (`FilterSet`/`Engine::check_ne
 
 - One WebView per tab in `WebViewPool` (lazy creation, destroy-on-close with detach → stopLoading → destroy ordering). Hidden tabs keep their WebViews; the single `AndroidView` container re-parents the active tab's WebView.
 - `WebViewConfigurator` applies the secure baseline to every WebView (details in SECURITY.md). No `addJavascriptInterface` exists anywhere in the codebase.
-- `LwmadeWebViewClient.shouldInterceptRequest` is the blocking path: http/https/ws/wss requests are classified by the Rust engine; blocks return an empty 200 response. Coverage limits are enumerated in [docs/WEBVIEW_LIMITATIONS.md](docs/WEBVIEW_LIMITATIONS.md).
+- `LwmadeWebViewClient.shouldInterceptRequest` is the blocking path: http/https/ws/wss requests are classified by the Rust engine; blocks return an empty 200 response. Coverage limits are enumerated in [WEBVIEW_LIMITATIONS.md](WEBVIEW_LIMITATIONS.md).
 - `LwmadeWebChromeClient` funnels all permission requests to `PermissionPolicy` (deny-all in milestone 1), reports progress/title, and forwards fullscreen custom views to the UI.
 - Content scripts (extensions) are injected by `ContentScriptInjector` on page-start (document_start) and page-finish (document_end/idle) via `evaluateJavascript`.
 

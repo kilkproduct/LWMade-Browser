@@ -1,98 +1,56 @@
 # LWMade Browser
 
-A lightweight, privacy-first Android browser built from scratch:
+LWMade Browser is an Android browser written in Kotlin. The interface is Jetpack Compose and pages render in Android System WebView, the engine that ships with Android and updates through the Play Store or the device maker. The app contains no browser engine of its own.
 
-- **Kotlin + Jetpack Compose (Material 3)** custom UI — no wrapped third-party browser app.
-- **Android System WebView** renders pages. This project does not compile Chromium and does not bundle another engine.
-- **Rust core** (`rust-core/`) parses EasyList-style filter lists and classifies network requests for ad/tracker blocking, reached from Kotlin over a small JNI boundary.
-- **No telemetry, no analytics SDKs, no ad SDKs, no accounts, no cloud sync.** Browsing data stays on the device.
-- **Manifest V2 compatibility layer** with an explicit capability matrix: unsupported APIs return clear errors instead of pretending to work.
+A Rust library in `rust-core/` handles ad and tracker blocking. It parses EasyList-style filter lists that you add yourself, and Kotlin calls it over JNI when a page requests resources. Bookmarks, history and download records live in SQLite on the device, settings live in DataStore, and downloads go through Android's DownloadManager.
 
-> Status: foundation milestone (0.1.0). The browser, tabs, bookmarks, history, downloads, settings, privacy dashboard and network ad/tracker blocking are implemented. Anti-fingerprinting and extensions are capability-based foundations with documented limits — see [Known limitations](#known-limitations). Read [PRIVACY.md](PRIVACY.md) before trusting any of this.
+The app contains no analytics or advertising SDKs, no accounts and no cloud sync. The only Android permission it requests is INTERNET. Backup is disabled in the manifest, and the backup rules exclude everything else as well. [docs/PRIVACY.md](docs/PRIVACY.md) lists the network connections the app can make and shows which ones happen only after you act.
+
+Status: version 0.1.0, the first milestone. Tabs, bookmarks, history, downloads, settings, the privacy dashboard and network blocking are in place. Extensions and anti-fingerprinting are foundations with plainly stated limits, covered under Known limitations below.
 
 ## Features
 
-- Multiple tabs (normal + private), tab switcher, tab restore for normal tabs
-- Omnibox: URL or search (DuckDuckGo default; Bing/Google/Brave/Startpage/Mojeek optional)
-- Bookmarks, history (with search), downloads via Android DownloadManager
-- Ad/tracker blocking from user-added filter lists (EasyList, EasyPrivacy, …) plus file import
-- Privacy dashboard: live blocked/checked counters, filter-list management with visible sources, fingerprinting-defense status, clear-data controls
-- Settings: theme (system/light/dark), Safe Browsing toggle, JavaScript toggle, cookie policy, desktop-mode default, restore tabs, download confirmation
-- Extension manager: install MV2 extensions from a folder (validated, size-capped), enable/disable/remove, per-extension isolated storage, declarative content scripts
-- Private tabs: visits are never written to history/bookmarks and are never restored
+- Tabs for normal and private browsing, a tab switcher, and restore of normal tabs after a restart.
+- An address bar that accepts URLs and search terms. DuckDuckGo is the default search engine. Bing, Google, Brave Search, Startpage and Mojeek are available too.
+- Bookmarks and searchable history. Visits in private tabs are never written to either.
+- Downloads through Android DownloadManager, with an optional confirmation step before a download starts.
+- Ad and tracker blocking from filter lists you add by URL or file import. The privacy dashboard shows the source address of every list, lets you enable or disable lists, and reports how many requests were checked and blocked.
+- Settings for theme, Safe Browsing, JavaScript, third-party cookies, desktop mode by default, tab restore and download confirmation.
+- An extension manager for Manifest V2 extensions. You choose a folder, the app validates the manifest, and the extension is installed only if that check passes. Each extension gets its own isolated storage.
 
-## Screenshots
-
-Screenshots are not committed yet (they must be captured from a real build). The UI is a single-activity Compose app: toolbar + omnibox on top, WebView below; secondary screens are reached from the overflow menu and tab switcher.
-
-## Supported Android versions
-
-- **minSdk 26** (Android 8.0) — needed for modern WebView APIs used here (Safe Browsing toggle, `WebResourceRequest` interception).
-- **targetSdk / compileSdk 35** (Android 15).
-- Requires an updatable Android System WebView provider (as most modern devices have). WebView version is shown on the About screen.
-
-## Installation
-
-No store build is published yet. Build an APK yourself (see [BUILDING.md](BUILDING.md)):
-
-```bash
-./gradlew :app:assembleDebug
-# optional but recommended: build the Rust filter engine first
-gradle buildRustCore   # requires cargo-ndk + Android NDK, see BUILDING.md
-adb install app/build/outputs/apk/debug/app-debug.apk
-```
-
-Without the Rust library the app still runs, but the privacy dashboard will report the filter engine as unavailable and nothing will be blocked. That state is shown explicitly — blocking is never faked.
-
-## Build instructions
-
-See **[BUILDING.md](BUILDING.md)** for the full environment (JDK 17, Android SDK 35, Rust + `cargo-ndk` + NDK for the native engine, debug/release builds, troubleshooting).
-
-## Technology stack
-
-| Layer | Choice |
-|---|---|
-| UI | Kotlin, Jetpack Compose, Material 3 |
-| Rendering | Android System WebView (system provider) |
-| Filter engine | Rust (`rust-core/`), `jni` crate, `regex` crate |
-| Storage | SQLite (framework `SQLiteOpenHelper`), Jetpack DataStore, app-private files |
-| Downloads | Android `DownloadManager` |
-| Extensions | Custom MV2 capability layer (no WebView extension support exists) |
-
-Dependencies are few and justified individually in [ARCHITECTURE.md](ARCHITECTURE.md#dependency-policy).
-
-## Privacy philosophy
-
-Privacy by default, verified where possible and labelled "intended" where not:
-
-- No analytics/advertising SDKs; the only permission requested is `INTERNET`.
-- No accounts, no sync, no cloud backup (`allowBackup=false`, data-extraction rules exclude everything).
-- Filter lists are downloaded **only** when you add them in the privacy dashboard; every source URL is shown.
-- Search queries go only to the search engine you pick (DuckDuckGo by default).
-- Unavoidable connections (Safe Browsing checks by WebView, your chosen search engine, websites themselves) are inventoried in [PRIVACY.md](PRIVACY.md) and [docs/NETWORK_AUDIT.md](docs/NETWORK_AUDIT.md).
+This project has no screenshots committed yet. They have to come from a real build, and the layout is simple enough to describe: toolbar and address bar on top, WebView below, with the other screens behind the overflow menu and the tab switcher.
 
 ## Known limitations
 
-Honest list; details in [docs/WEBVIEW_LIMITATIONS.md](docs/WEBVIEW_LIMITATIONS.md):
+Some limits come from Android System WebView itself. [docs/WEBVIEW_LIMITATIONS.md](docs/WEBVIEW_LIMITATIONS.md) describes them in full. The short version:
 
-- Blocking happens in `WebViewClient.shouldInterceptRequest`. It does **not** cover service-worker traffic, already-cached resources, native (non-WebView) requests, or — depending on the WebView build — WebSocket handshakes. There is no claim of complete coverage.
-- Cosmetic filtering (`##` hide rules) is parsed and counted but **not applied**: WebView has no supported stylesheet-injection API, and this browser does not inject JavaScript to fake it.
-- Request types (script/image/…) are inferred from headers/URL because WebView does not report them, so `$script`-style rules are approximate.
-- Anti-fingerprinting is limited to what WebView exposes (cookies, permissions, geolocation). Canvas/WebGL/screen/hardware signals cannot be defended on System WebView and are reported as **unsupported**.
-- Extensions: capability-based MV2 subset. No background pages, no `chrome.webRequest`, no isolated content-script world. MV3 manifests are rejected explicitly.
-- Private tabs share the WebView profile (cookies/cache are cleared on demand, not isolated per tab at the engine level).
+- Blocking runs inside WebView's request callback. Requests from service workers, cached resources and code outside WebView pass by it, and WebSocket blocking depends on the WebView build.
+- Cosmetic rules (the `##` hide rules) are counted during parsing and then ignored. WebView offers no supported way to inject stylesheets, and this app does not use JavaScript injection as a workaround.
+- WebView does not report what kind of resource a request is for, so the app infers the type from headers and the URL. Rules limited to one type, such as `$script`, therefore match approximately.
+- Fingerprint defenses cover cookies, site permissions and geolocation. Canvas, WebGL, screen size and hardware signals stay visible to websites, and the privacy dashboard marks those areas as unsupported.
+- Extensions get a subset of Manifest V2. Background pages, `chrome.webRequest` and isolated content-script worlds have no equivalent on WebView, and Manifest V3 files are refused at install time.
+- Private tabs share one WebView profile. They stay out of history, bookmarks and tab restore, while cookies and cache are cleared on request rather than isolated per tab.
+
+## Building
+
+Android 8.0 (API 26) is the minimum version. The app compiles against API 35 and needs a current Android System WebView provider, which most devices ship. The About screen shows the WebView version in use.
+
+You need JDK 17 and the Android SDK with platform 35 installed. Building the filter engine into the APK also needs Rust, cargo-ndk and the Android NDK.
+
+```bash
+./gradlew :app:buildRustCore   # optional: builds the Rust filter engine into the app
+./gradlew :app:assembleDebug
+adb install app/build/outputs/apk/debug/app-debug.apk
+```
+
+Without the Rust library the app still runs and allows every request. The privacy dashboard reports the engine as unavailable in that case, so a build without blocking cannot be mistaken for one with it. [docs/BUILDING.md](docs/BUILDING.md) covers the full setup, release builds and troubleshooting.
 
 ## Documentation
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — modules, data flow, JNI contract, ADRs
-- [PRIVACY.md](PRIVACY.md) — telemetry/network/data policy, verified vs intended
-- [SECURITY.md](SECURITY.md) — threat model, WebView hardening, reporting vulnerabilities
-- [EXTENSIONS.md](EXTENSIONS.md) — MV2 capability matrix and lifecycle
-- [BUILDING.md](BUILDING.md) — toolchain setup and builds
-- [CONTRIBUTING.md](CONTRIBUTING.md) — workflow and testing expectations
-- [docs/TESTING.md](docs/TESTING.md) — test suites, and what has actually been executed where
-- [CHANGELOG.md](CHANGELOG.md)
+The design notes are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), covering the modules, data flow, the JNI contract and the decision records. [docs/PRIVACY.md](docs/PRIVACY.md) covers what leaves the device, what stays on it, and which privacy claims have been verified. [docs/SECURITY.md](docs/SECURITY.md) has the threat model, the WebView hardening choices and instructions for reporting a vulnerability. [docs/EXTENSIONS.md](docs/EXTENSIONS.md) has the Manifest V2 capability matrix. [docs/TESTING.md](docs/TESTING.md) describes the test suites and where each one has run. [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) covers the workflow and testing expectations, and [CHANGELOG.md](CHANGELOG.md) has the release notes.
 
-## License
+## License and credits
 
-GNU General Public License v3.0 — see [LICENSE](LICENSE). The Rust engine's Kotlin-facing interface mirrors Brave's `adblock-rust` (MPL-2.0) API shape; `adblock-rust` itself is **not** bundled in this milestone (evaluation: [docs/adr/0002-adblock-rust-evaluation.md](docs/adr/0002-adblock-rust-evaluation.md)).
+LWMade Browser is free software under the GNU General Public License version 3.0. See [LICENSE](LICENSE) for the full text. Third-party components, their licenses and credits are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+The Rust engine's interface follows the shape of Brave's adblock-rust API. That library is licensed under the Mozilla Public License 2.0 and is not included in this release. The reasoning is recorded in [docs/adr/0002-adblock-rust-evaluation.md](docs/adr/0002-adblock-rust-evaluation.md).

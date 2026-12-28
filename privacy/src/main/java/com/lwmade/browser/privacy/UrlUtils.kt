@@ -7,7 +7,7 @@ package com.lwmade.browser.privacy
  * is unit-testable on the JVM.
  *
  * Known limitation: the registrable-domain calculation is not a full Public
- * Suffix List implementation. See PRIVACY.md §"Known limitations".
+ * Suffix List implementation. See docs/PRIVACY.md §"Known limitations".
  */
 object UrlUtils {
 

@@ -35,7 +35,7 @@ sealed interface InstallError {
  * - `manifest.json` must exist and parse as MV2 (MV3 is rejected explicitly).
  * - Extensions declaring a background page/scripts are rejected with
  *   [InstallError.BackgroundUnsupported] rather than installed-half-working:
- *   WebView has no background runtime (see EXTENSIONS.md).
+ *   WebView has no background runtime (see docs/EXTENSIONS.md).
  * - Package size is capped; every copied file must resolve inside the
  *   destination directory (canonical-path check defeats `../` tricks and
  *   symlink escapes within the source tree as far as plain file copying can).

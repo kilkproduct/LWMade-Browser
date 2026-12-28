@@ -115,6 +115,11 @@ class LwmadeWebViewClient(
         }
     }
 
+    override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+        // Never proceed past a certificate error, whatever the page is.
+        handler.cancel()
+    }
+
     override fun onReceivedError(
         view: WebView,
         request: WebResourceRequest,

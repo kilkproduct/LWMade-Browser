@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
 
 private val Context.settingsDataStore by preferencesDataStore(name = "settings")
 
@@ -15,7 +16,7 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 /**
  * Search engines offered in Settings. Templates contain `%s` for the query.
  * DuckDuckGo HTML is the default because it does not track queries.
- * Choosing another engine is an explicit user decision (see PRIVACY.md).
+ * Choosing another engine is an explicit user decision (see docs/PRIVACY.md).
  */
 enum class SearchEngine(val displayName: String, val queryTemplate: String) {
     DUCKDUCKGO("DuckDuckGo", "https://duckduckgo.com/?q=%s"),
@@ -66,6 +67,19 @@ class SettingsRepository(context: Context) {
             restoreTabsOnStartup = prefs[RESTORE_TABS] ?: true,
             confirmDownloads = prefs[CONFIRM_DOWNLOADS] ?: false,
         )
+    }
+
+    /** URLs of non-private tabs, persisted for restore on next launch. */
+    val tabRestoreUrls: Flow<List<String>> = dataStore.data.map { prefs ->
+        val raw = prefs[RESTORE_TAB_URLS] ?: return@map emptyList()
+        runCatching {
+            val array = JSONArray(raw)
+            List(array.length()) { array.optString(it) }.filter { it.isNotBlank() }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun setTabRestoreUrls(urls: List<String>) = edit {
+        this[RESTORE_TAB_URLS] = JSONArray(urls).toString()
     }
 
     private suspend fun edit(block: androidx.datastore.preferences.core.MutablePreferences.() -> Unit) {

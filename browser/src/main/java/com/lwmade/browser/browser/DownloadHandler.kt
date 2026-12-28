@@ -69,6 +69,7 @@ class DownloadHandler(
 
         val recordId = repository.insert(
             DownloadRecord(
+                managerId = downloadId,
                 url = url,
                 fileName = fileName,
                 mimeType = mimeType,

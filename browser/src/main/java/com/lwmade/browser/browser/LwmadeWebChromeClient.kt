@@ -29,7 +29,7 @@ interface WebChromeClientCallbacks {
  * Every permission request (geolocation, camera, microphone, notifications,
  * protected media, MIDI) is decided by [PermissionPolicy], which denies in
  * milestone 1. No promotional or "ask later" prompts exist yet, so sites
- * simply receive a denial — safe by construction (see SECURITY.md).
+ * simply receive a denial — safe by construction (see docs/SECURITY.md).
  */
 class LwmadeWebChromeClient(
     private val callbacks: WebChromeClientCallbacks,

@@ -73,7 +73,7 @@ fun SettingsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
             )
             ToggleRow(
                 title = "Safe Browsing",
-                subtitle = "WebView checks URLs against Google Safe Browsing lists. See PRIVACY.md for what is sent.",
+                subtitle = "WebView checks URLs against Google Safe Browsing lists. See docs/PRIVACY.md for what is sent.",
                 checked = settings.safeBrowsingEnabled,
                 onCheckedChange = { viewModel.setSafeBrowsingEnabled(it) },
             )

@@ -11,7 +11,7 @@
 //!
 //! Counted but not turned into network rules:
 //! - Cosmetic rules (`##`, `#@#`, `#\$#`, `#?#`, …) — WebView cannot apply
-//!   author stylesheets without JavaScript injection; see PRIVACY.md.
+//!   author stylesheets without JavaScript injection; see docs/PRIVACY.md.
 //! - Rules using options this engine cannot honour (`$redirect`, `$rewrite`,
 //!   `$csp`, `$removeparam`, `$elemhide`-only rules, unknown `$options`, …).
 //!   They are counted in `unsupported_rules` and excluded, never half-applied.

@@ -8,9 +8,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,7 +51,7 @@ fun DownloadsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
 
         if (downloads.isEmpty()) {
             EmptyState(
-                icon = { Icon(Icons.Default.ArrowDownward, contentDescription = null) },
+                icon = { Icon(Icons.Default.KeyboardArrowDown, contentDescription = null) },
                 title = "No downloads yet",
                 body = "Files you download are handled by Android's Download Manager and appear here with their progress.",
             )
@@ -98,7 +98,7 @@ private fun DownloadRow(record: DownloadRecord, onOpen: () -> Unit, onDelete: ()
             }
             if (record.localUri != null) {
                 IconButton(onClick = onOpen) {
-                    Icon(Icons.Default.FolderOpen, contentDescription = "Open file")
+                    Icon(Icons.Default.PlayArrow, contentDescription = "Open file")
                 }
             }
             IconButton(onClick = onDelete) {

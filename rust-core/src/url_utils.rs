@@ -3,7 +3,7 @@
 //! `registrable_domain` is intentionally small: it understands the common
 //! multi-part public suffixes (e.g. `co.uk`) but is **not** a full Public
 //! Suffix List implementation. That is acceptable for third-party detection
-//! in milestone 1 and is documented as a known limitation (see PRIVACY.md).
+//! in milestone 1 and is documented as a known limitation (see docs/PRIVACY.md).
 //! The Kotlin side (`UrlUtils.kt`) mirrors this exact behaviour and test
 //! vectors so both implementations agree.
 

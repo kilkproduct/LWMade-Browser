@@ -16,8 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -62,7 +61,7 @@ fun TabsScreen(
                 Icon(Icons.Default.Add, contentDescription = "New tab")
             }
             IconButton(onClick = { viewModel.newTab(isPrivate = true); onDone() }) {
-                Icon(Icons.Default.VisibilityOff, contentDescription = "New private tab")
+                Icon(Icons.Default.Lock, contentDescription = "New private tab")
             }
         }
 
@@ -151,7 +150,7 @@ private fun TabCard(
                 if (tab.isPrivate) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            Icons.Default.VisibilityOff,
+                            Icons.Default.Lock,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.padding(end = 4.dp),
@@ -166,7 +165,7 @@ private fun TabCard(
                 if (tab.blockedCount > 0) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            Icons.Default.Shield,
+                            Icons.Default.Lock,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(end = 4.dp),
