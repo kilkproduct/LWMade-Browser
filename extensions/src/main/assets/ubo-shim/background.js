@@ -223,6 +223,20 @@ var runtime = {
 /* storage ----------------------------------------------------------------- */
 
 var storageOnChanged = makeEvent('storage.onChanged');
+(function () {
+    var addListener = storageOnChanged.addListener;
+    var removeListener = storageOnChanged.removeListener;
+    storageOnChanged.addListener = function (fn) {
+        addListener(fn);
+        // The host only pushes change events (which can carry multi-MB
+        // values) when something is actually listening.
+        bridgeSend('storage.onChangedListener', { active: true });
+    };
+    storageOnChanged.removeListener = function (fn) {
+        removeListener(fn);
+        bridgeSend('storage.onChangedListener', { active: storageOnChanged.hasListeners() });
+    };
+})();
 window.__lwmadeStorageChanged = function (changesJson, areaName) {
     var changes;
     try { changes = JSON.parse(changesJson); } catch (e) { return; }

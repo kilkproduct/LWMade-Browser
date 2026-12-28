@@ -119,7 +119,7 @@ jobs:
             echo "APP-TESTS-START"
             ./gradlew :app:connectedDebugAndroidTest --stacktrace > app-gradle.log 2>&1 || true
             tail -n 60 app-gradle.log || true
-            adb logcat -d -t 8000 > app-logcat.txt || true
+            adb logcat -d -t 30000 > app-logcat.txt || true
             grep -i -A 25 "FATAL EXCEPTION" app-logcat.txt | head -n 100 || true
             echo "APP-TESTS-DONE"
 
@@ -183,6 +183,11 @@ jobs:
           grep -i -A 25 "FATAL EXCEPTION" app-logcat.txt privacy-logcat.txt >> "$DIAG" 2>/dev/null | head -n 120 || true
           grep -i -A 6 "Fatal signal" app-logcat.txt privacy-logcat.txt >> "$DIAG" 2>/dev/null | head -n 80 || true
           grep -i -A 4 "has died\|lowmemorykiller\|RenderProcessGone\|onRenderProcessGone\|Force finishing\|ANR in com.lwmade" app-logcat.txt privacy-logcat.txt >> "$DIAG" 2>/dev/null | head -n 120 || true
+          echo '```' >> "$DIAG"
+          echo "" >> "$DIAG"
+          echo "### Logcat uBO console / resource extracts" >> "$DIAG"
+          echo '```' >> "$DIAG"
+          grep -i -A 3 -B 1 "LwmadeUbo\|CONSOLE(\|Uncaught\|Failed to load resource\|net::ERR" app-logcat.txt privacy-logcat.txt >> "$DIAG" 2>/dev/null | head -n 240 || true
           echo '```' >> "$DIAG"
           if grep -q "<failure" app/build/outputs/androidTest-results/connected/debug/*.xml 2>/dev/null; then FAIL=1; fi
           if grep -q "<failure" privacy/build/outputs/androidTest-results/connected/debug/*.xml 2>/dev/null; then FAIL=1; fi

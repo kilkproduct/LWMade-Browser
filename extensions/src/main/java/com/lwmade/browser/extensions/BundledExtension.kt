@@ -40,6 +40,7 @@ object BundledExtension {
      * @return the installed extension, or null when the user removed it or
      * installation failed (callers treat null as "no bundled extension").
      */
+    @Synchronized
     fun ensureInstalled(context: Context, manager: ExtensionManager): InstalledExtension? {
         val rootDir = manager.extensionDir(ID).parentFile ?: return null
         if (File(rootDir, TOMBSTONE_FILE).exists()) return null

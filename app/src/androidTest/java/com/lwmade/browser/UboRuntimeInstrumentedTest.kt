@@ -27,22 +27,18 @@ class UboRuntimeInstrumentedTest {
             runtime.startAsync()
 
             // Poll until uBO's request listener is answering. The first
-            // lists compile from bundled assets inside the background page.
-            val deadline = System.currentTimeMillis() + 90_000
+            // lists compile from bundled assets inside the background page;
+            // on a cold emulator that takes minutes, not seconds.
+            val deadline = System.currentTimeMillis() + 240_000
             var ready = false
             while (!ready && System.currentTimeMillis() < deadline) {
-                runtime.shouldBlock(
-                    url = "https://example.com/static/lib.js",
-                    initiatorUrl = "https://example.com/",
-                    type = ResourceType.SCRIPT,
-                    isMainFrame = false,
-                    method = "GET",
-                    tabKey = null,
-                )
+                Thread.sleep(500)
                 ready = runtime.isReady
-                if (!ready) Thread.sleep(500)
             }
-            assertTrue("uBlock background page never became ready", ready)
+            assertTrue(
+                "uBlock background page never became ready (${runtime.debugStatus})",
+                ready,
+            )
 
             // EasyList (bundled) blocks Google's ad script...
             assertTrue(

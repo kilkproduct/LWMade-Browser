@@ -4,7 +4,11 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
+import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -94,6 +98,12 @@ class ExtensionRuntime(
     @Volatile private var useFallbackHtml = false
 
     private var jsonStorage: ExtensionJsonStorage? = null
+
+    /** True only while the background shim has a `storage.onChanged` listener. */
+    @Volatile private var storageListenerActive = false
+
+    /** Last background boot/resource error, surfaced in [debugStatus] and logs. */
+    @Volatile private var lastBootError: String? = null
 
     // -- Tab registry ---------------------------------------------------------
 
@@ -186,6 +196,12 @@ class ExtensionRuntime(
     /** True once uBO's background page has registered its request listener. */
     val isReady: Boolean get() = bgReady
 
+    /** Compact boot-state summary for tests/diagnostics (no user data). */
+    val debugStatus: String
+        get() = "running=${running.get()} ready=$bgReady extDir=${extDir != null} " +
+            "storageListener=$storageListenerActive startedAtMs=$startedAtMs " +
+            "lastError=${lastBootError ?: "none"}"
+
     // =========================================================================
     // Lifecycle
     // =========================================================================
@@ -242,6 +258,8 @@ class ExtensionRuntime(
         running.set(true)
         startedAtMs = System.currentTimeMillis()
         bgReady = false
+        storageListenerActive = false
+        lastBootError = null
         verdictCache.clear()
 
         val webView = WebView(appContext)
@@ -254,6 +272,7 @@ class ExtensionRuntime(
         }
         webView.addJavascriptInterface(Bridge(BridgeContext.BACKGROUND, null, webView), BRIDGE_NAME)
         webView.webViewClient = BackgroundClient()
+        webView.webChromeClient = BackgroundChromeClient()
 
         val script = buildBackgroundScript()
         val docStartOk = try {
@@ -673,6 +692,27 @@ class ExtensionRuntime(
             return serveExtensionFile(uri.path ?: return null)
         }
 
+        override fun onReceivedError(
+            view: WebView,
+            request: WebResourceRequest,
+            error: WebResourceError,
+        ) {
+            val message = "onReceivedError url=${request.url} code=${error.errorCode} " +
+                "description=${error.description}"
+            lastBootError = message.take(300)
+            Log.e(LOG_TAG, message)
+        }
+
+        override fun onReceivedHttpError(
+            view: WebView,
+            request: WebResourceRequest,
+            errorResponse: WebResourceResponse,
+        ) {
+            val message = "onReceivedHttpError url=${request.url} status=${errorResponse.statusCode}"
+            lastBootError = message.take(300)
+            Log.w(LOG_TAG, message)
+        }
+
         /**
          * A dead renderer must never take the app process with it (the
          * default behavior kills the process). Mark not-ready, drop the dead
@@ -684,6 +724,7 @@ class ExtensionRuntime(
             detail: android.webkit.RenderProcessGoneDetail,
         ): Boolean {
             retiredWebViews.add(view)
+            lastBootError = "renderer gone (didCrash=${detail.didCrash()})"
             bgReady = false
             verdictCache.clear()
             if (bgWebView === view) bgWebView = null
@@ -698,6 +739,21 @@ class ExtensionRuntime(
                 } else {
                     running.set(false)
                 }
+            }
+            return true
+        }
+    }
+
+    private inner class BackgroundChromeClient : WebChromeClient() {
+        override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
+            val text = "${consoleMessage.message()} @ ${consoleMessage.sourceId()}:${consoleMessage.lineNumber()}"
+            when (consoleMessage.messageLevel()) {
+                ConsoleMessage.MessageLevel.ERROR -> {
+                    lastBootError = text.take(300)
+                    Log.e(LOG_TAG, text)
+                }
+                ConsoleMessage.MessageLevel.WARNING -> Log.w(LOG_TAG, text)
+                else -> Log.i(LOG_TAG, text)
             }
             return true
         }
@@ -811,29 +867,26 @@ class ExtensionRuntime(
                         is JSONArray, is JSONObject, is String -> keysArg
                         else -> null
                     }
-                    replyLater(ChromeStorageArea.get(store.snapshot(), converted), null)
+                    replyLater(store.get(converted), null)
                 }
                 "storage.local.set" -> {
                     val store = jsonStorage ?: return replyLater(null, null)
                     val items = payload.optJSONObject("items") ?: JSONObject()
-                    val before = store.snapshot()
-                    store.setAll(items)
-                    fireStorageChanged(before, store.snapshot())
+                    val changes = store.setAll(items)
+                    fireStorageChanged(changes)
                     replyLater(null, null)
                 }
                 "storage.local.remove" -> {
                     val store = jsonStorage ?: return replyLater(null, null)
                     val keys = ChromeStorageArea.removeKeys(payload.opt("keys"))
-                    val before = store.snapshot()
-                    store.removeKeys(keys)
-                    fireStorageChanged(before, store.snapshot())
+                    val changes = store.removeKeys(keys)
+                    fireStorageChanged(changes)
                     replyLater(null, null)
                 }
                 "storage.local.clear" -> {
                     val store = jsonStorage ?: return replyLater(null, null)
-                    val before = store.snapshot()
-                    store.clearAll()
-                    fireStorageChanged(before, store.snapshot())
+                    val changes = store.clearAll()
+                    fireStorageChanged(changes)
                     replyLater(null, null)
                 }
                 "storage.local.getBytesInUse" -> {
@@ -844,7 +897,11 @@ class ExtensionRuntime(
                         is JSONArray -> (0 until keysArg.length()).map { keysArg.optString(it) }
                         else -> null
                     }
-                    replyLater(ChromeStorageArea.getBytesInUse(store.snapshot(), keys), null)
+                    replyLater(store.getBytesInUse(keys), null)
+                }
+
+                "storage.onChangedListener" -> {
+                    storageListenerActive = payload.optBoolean("active", false)
                 }
 
                 // -- alarms --
@@ -1386,19 +1443,12 @@ class ExtensionRuntime(
 
     // -- storage change events -----------------------------------------------------
 
-    private fun fireStorageChanged(before: JSONObject, after: JSONObject) {
-        val changes = JSONObject()
-        val keys = (before.keys().asSequence().toSet() + after.keys().asSequence().toSet())
-        for (key in keys) {
-            val oldValue = if (before.has(key)) before.opt(key) else null
-            val newValue = if (after.has(key)) after.opt(key) else null
-            if (oldValue?.toString() == newValue?.toString()) continue
-            val change = JSONObject()
-            if (oldValue != null) change.put("oldValue", oldValue)
-            if (newValue != null) change.put("newValue", newValue)
-            changes.put(key, change)
-        }
-        if (changes.length() == 0) return
+    private fun fireStorageChanged(changes: JSONObject) {
+        // uBO's background page registers no storage.onChanged listener, and
+        // change payloads for its cache keys carry multi-MB values. Pushing
+        // those through evaluateJavascript on every boot-time write wastes
+        // the renderer main thread; dispatch only when listened to.
+        if (!storageListenerActive || changes.length() == 0) return
         val bg = bgWebView ?: return
         evalOnWebView(
             bg,
@@ -1508,6 +1558,7 @@ class ExtensionRuntime(
         const val HOST = "lwmade.ubo"
         const val BRIDGE_NAME = "__lwmadeHost"
         const val WINDOW_ID = 1
+        private const val LOG_TAG = "LwmadeUbo"
 
         private const val SHIM_BACKGROUND_ASSET = "ubo-shim/background.js"
         private const val SHIM_CONTENT_ASSET = "ubo-shim/content.js"
