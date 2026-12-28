@@ -1,6 +1,8 @@
+<div align="center">
 # LWMade Browser
 
-LWMade Browser is an Android browser written in Kotlin. The interface is Jetpack Compose and pages render in Android System WebView, the engine that ships with Android and updates through the Play Store or the device maker. The app contains no browser engine of its own.
+A lightweight Android Browser that is designed for privacy and daily use.
+<p></p>
 
 A Rust library in `rust-core/` handles ad and tracker blocking. It parses EasyList-style filter lists that you add yourself, and Kotlin calls it over JNI when a page requests resources. Bookmarks, history and download records live in SQLite on the device, settings live in DataStore, and downloads go through Android's DownloadManager.
 
