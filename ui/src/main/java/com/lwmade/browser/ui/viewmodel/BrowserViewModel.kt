@@ -406,6 +406,7 @@ class BrowserViewModel(
      */
     private fun handleRenderProcessGone(tabId: String) {
         val url = tabs.value.firstOrNull { it.id == tabId }?.url.orEmpty()
+        pool.peek(tabId)?.let { deps.extensionRuntime.retireWebView(it) }
         pool.destroy(tabId)
         defaultUserAgents.remove(tabId)
         if (url.isNotBlank()) pendingNavigations[tabId] = url
@@ -468,6 +469,7 @@ class BrowserViewModel(
     }
 
     fun closeTab(id: String) {
+        pool.peek(id)?.let { deps.extensionRuntime.retireWebView(it) }
         pool.destroy(id)
         defaultUserAgents.remove(id)
         pendingNavigations.remove(id)
@@ -956,6 +958,9 @@ class BrowserViewModel(
     override fun onCleared() {
         deps.extensionRuntime.shutdown()
         flushBlockingStats()
+        tabs.value.forEach { tab ->
+            pool.peek(tab.id)?.let { deps.extensionRuntime.retireWebView(it) }
+        }
         pool.destroyAll()
     }
 

@@ -442,6 +442,17 @@ class ExtensionRuntime(
     // Content-script preparation
     // =========================================================================
 
+    /**
+     * Marks a WebView dead for evaluation purposes. The browser layer calls
+     * this immediately before destroying a tab WebView (close, renderer
+     * recreation, teardown) so already-queued evaluations skip it instead
+     * of touching a destroyed WebView (which can SIGSEGV the process).
+     */
+    fun retireWebView(webView: WebView) {
+        retiredWebViews.add(webView)
+        synchronized(preparedTabs) { preparedTabs.remove(webView) }
+    }
+
     fun prepareTabWebView(tabKey: String, webView: WebView) {
         // A replacement WebView for this tab (renderer recreation) retires
         // its predecessor: queued evaluations to the old one must not run.
