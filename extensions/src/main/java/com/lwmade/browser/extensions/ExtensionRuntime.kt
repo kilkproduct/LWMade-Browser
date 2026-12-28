@@ -470,10 +470,16 @@ class ExtensionRuntime(
     }
 
     private fun registerDocStartScript(webView: WebView, prepared: PreparedTab) {
+        // Tabs prepared before the bundled install finished have no package
+        // dir yet: leave the token null so registration (or the page-started
+        // fallback) happens once the runtime is actually up.
+        if (extDir == null) return
         try {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+            val script = buildContentScript(prepared)
+            if (script.isEmpty()) return
             val token = WebViewCompat.addDocumentStartJavaScript(
-                webView, buildContentScript(prepared), CONTENT_ORIGIN_RULES,
+                webView, script, CONTENT_ORIGIN_RULES,
             )
             prepared.docStartToken = token
             prepared.docStartOk = token != null
