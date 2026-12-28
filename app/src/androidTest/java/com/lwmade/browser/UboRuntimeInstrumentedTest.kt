@@ -31,7 +31,7 @@ class UboRuntimeInstrumentedTest {
             // Poll until uBO's request listener is answering. The first
             // lists compile from bundled assets inside the background page;
             // on a cold emulator that takes minutes, not seconds.
-            val deadline = System.currentTimeMillis() + 240_000
+            val deadline = System.currentTimeMillis() + 360_000
             var ready = false
             while (!ready && System.currentTimeMillis() < deadline) {
                 Thread.sleep(500)

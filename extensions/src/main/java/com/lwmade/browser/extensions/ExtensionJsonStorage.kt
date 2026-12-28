@@ -98,6 +98,7 @@ class ExtensionJsonStorage(private val extensionDir: File) {
     }
 
     private fun putChange(changes: JSONObject, key: String, oldValue: Any?, newValue: Any?): Boolean {
+        if (oldValue === newValue) return false
         if (oldValue?.toString() == newValue?.toString()) return false
         val change = JSONObject()
         if (oldValue != null) change.put("oldValue", oldValue)

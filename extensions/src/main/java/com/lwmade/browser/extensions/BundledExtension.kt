@@ -1,6 +1,9 @@
 package com.lwmade.browser.extensions
 
 import android.content.Context
+import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.zip.ZipInputStream
 
@@ -15,8 +18,14 @@ import java.util.zip.ZipInputStream
  * in `assets/ubo/` carries upstream's `LICENSE.txt`.
  *
  * Update/removal rules:
- * - Reinstall happens only when the bundled version marker differs — an app
+ * - Reinstall happens only when the bundled install stamp differs — an app
  *   update that still ships 1.57.2 never touches files or settings.
+ * - At install time `assets/assets.json` is rewritten to local-only URLs
+ *   (see [patchAssetsForLocalUse]): the background page runs on an https
+ *   origin with no network guarantee, where upstream CDN/remote list URLs
+ *   are blocked as mixed content or stall on timeouts. The bundled lists
+ *   are complete, so remote copies are never needed; assets that ship no
+ *   local copy (optional lists, off by default) are left untouched.
  * - The extension's `storage/` directory (its settings) survives package
  *   replacement and app updates.
  * - If the user removes uBlock Origin in the extension manager, a tombstone
@@ -29,6 +38,8 @@ object BundledExtension {
     const val ASSET_PATH = "ubo/ublock-origin-1.57.2.zip"
 
     private const val MARKER_FILE = ".lwmade-bundled-version"
+    private const val INSTALL_STAMP = "$VERSION-local1"
+    private const val LOG_TAG = "LwmadeUbo"
     private const val TOMBSTONE_FILE = "ublock-origin.user-removed"
 
     private const val MAX_ENTRIES = 4096
@@ -48,7 +59,7 @@ object BundledExtension {
         val destDir = manager.extensionDir(ID)
         val marker = File(destDir, MARKER_FILE)
         val upToDate = marker.takeIf { it.isFile }
-            ?.let { runCatching { it.readText().trim() }.getOrNull() } == VERSION &&
+            ?.let { runCatching { it.readText().trim() }.getOrNull() } == INSTALL_STAMP &&
             File(destDir, "manifest.json").isFile &&
             // A marker alone is not enough: an interrupted/partial copy must
             // re-extract instead of serving a half-installed package.
@@ -62,7 +73,7 @@ object BundledExtension {
                     extractToFreshDir(input, destDir)
                 }
             }.getOrNull() ?: return null
-            marker.writeText(VERSION)
+            marker.writeText(INSTALL_STAMP)
             return manager.registerBundled(ID, manifestRaw)
         }
 
@@ -143,6 +154,85 @@ object BundledExtension {
         staging.deleteRecursively()
         listOf("manifest.json", "background.html", "js/start.js", "js/vapi.js", "assets/assets.json")
             .forEach { required -> require(File(destDir, required).isFile) { "bundled file missing after install: $required" } }
+        // Best-effort: a patch failure must not sink the whole install.
+        runCatching { patchAssetsForLocalUse(destDir) }
+            .onFailure { Log.w(LOG_TAG, "bundled local-asset patch failed; continuing unpatched", it) }
         return manifestRaw
+    }
+
+    /**
+     * Rewrites `assets/assets.json` so every asset that ships a local copy
+     * fetches only from the extension package: remote `contentURL`s and all
+     * `cdnURLs` are dropped for those assets (uBO otherwise tries CDNs
+     * first, which this WebView blocks as mixed content / CORS, wasting
+     * minutes of boot on doomed requests). Assets without any existing
+     * local file keep their upstream URLs untouched.
+     *
+     * Also creates empty placeholder files for `!#include`d list fragments
+     * that are referenced but not bundled (e.g. `resource-abuse.txt`):
+     * uBO fails the whole including list when an include cannot be loaded.
+     */
+    private fun patchAssetsForLocalUse(destDir: File) {
+        val destRoot = destDir.canonicalFile
+        val assetsJsonFile = File(destDir, "assets/assets.json")
+        val root = JSONObject(assetsJsonFile.readText())
+        var changed = false
+        val keys = root.keys().asSequence().toList()
+        for (key in keys) {
+            val asset = root.optJSONObject(key) ?: continue
+            val urls = mutableListOf<String>()
+            when (val contentUrl = asset.opt("contentURL")) {
+                is JSONArray -> for (i in 0 until contentUrl.length()) {
+                    contentUrl.optString(i).takeIf { it.isNotEmpty() }?.let(urls::add)
+                }
+                is String -> if (contentUrl.isNotEmpty()) urls.add(contentUrl)
+                else -> continue
+            }
+            val locals = urls.filter { url ->
+                url.startsWith("assets/") && run {
+                    val candidate = File(destDir, url).canonicalFile
+                    candidate.path.startsWith(destRoot.path + File.separator) && candidate.isFile
+                }
+            }
+            if (locals.isEmpty()) continue
+            if (locals.size != urls.size) {
+                asset.put("contentURL", JSONArray(locals))
+                changed = true
+            }
+            if (asset.has("cdnURLs")) {
+                asset.remove("cdnURLs")
+                changed = true
+            }
+        }
+        if (changed) assetsJsonFile.writeText(root.toString())
+        createMissingIncludePlaceholders(destDir)
+    }
+
+    private fun createMissingIncludePlaceholders(destDir: File) {
+        val assetsRoot = File(destDir, "assets").canonicalFile
+        var created = 0
+        assetsRoot.walkTopDown()
+            .filter { it.isFile && it.name.endsWith(".txt") && it.length() <= 8L * 1024 * 1024 }
+            .forEach { file ->
+                runCatching {
+                    file.useLines(Charsets.UTF_8) { lines ->
+                        lines.forEach { rawLine ->
+                            val line = rawLine.trim()
+                            if (!line.startsWith("!#include")) return@forEach
+                            val target = line.removePrefix("!#include").trim()
+                                .split(Regex("\\s+")).firstOrNull()
+                                ?.takeIf { it.isNotEmpty() } ?: return@forEach
+                            val resolved = File(file.parentFile, target).canonicalFile
+                            if (created < 64 &&
+                                resolved.path.startsWith(assetsRoot.path + File.separator) &&
+                                !resolved.exists()
+                            ) {
+                                resolved.parentFile?.mkdirs()
+                                if (resolved.createNewFile()) created++
+                            }
+                        }
+                    }
+                }
+            }
     }
 }

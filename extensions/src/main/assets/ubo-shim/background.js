@@ -247,7 +247,39 @@ function storageArea(area) {
     return {
         QUOTA_BYTES: 10485760,
         get: apiMethod(area + '.get', function (args) { return { keys: args[0] === undefined ? null : args[0] }; }),
-        set: apiMethod(area + '.set', function (args) { return { items: args[0] }; }),
+        set: function () {
+            var args = Array.prototype.slice.call(arguments);
+            var cb = null;
+            if (args.length !== 0 && typeof args[args.length - 1] === 'function') {
+                cb = args.pop();
+            }
+            var items = (args[0] && typeof args[0] === 'object') ? args[0] : {};
+            // uBO mirrors its whole compiled/selfie cache into storage.local
+            // on the boot path and awaits the write. Multi-MB values crossing
+            // the bridge make the host re-serialize its entire store per set
+            // (quadratic — minutes on slow hardware) and stall first boot.
+            // The page-side fast cache (IndexedDB) still holds these values
+            // for the session, so not persisting oversized ones is safe:
+            // they are simply re-fetched/recompiled on a later boot.
+            var kept = {};
+            var dropped = [];
+            var keys = Object.keys(items);
+            for (var i = 0; i < keys.length; i++) {
+                var key = keys[i];
+                var serialized;
+                try { serialized = JSON.stringify(items[key]); } catch (e) { serialized = undefined; }
+                var size = serialized === undefined ? 0 : serialized.length;
+                if (size > 1000000) {
+                    dropped.push(key + '=' + size);
+                } else {
+                    kept[key] = items[key];
+                }
+            }
+            if (dropped.length !== 0) {
+                console.warn('[lwmade] storage.set not persisting oversized values: ' + dropped.join(', '));
+            }
+            bridgeCall(area + '.set', { items: kept }, cb ? function (value) { cb(value); } : null);
+        },
         remove: apiMethod(area + '.remove', function (args) { return { keys: args[0] }; }),
         clear: apiMethod(area + '.clear', function () { return {}; }),
         getBytesInUse: apiMethod(area + '.getBytesInUse', function (args) {

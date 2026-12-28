@@ -234,16 +234,27 @@ class ExtensionRuntime(
     }
 
     /**
-     * One-time host tuning: uBO's default 30s asset-fetch timeout can abort
-     * local list loads when the renderer main thread is busy compiling other
-     * lists on slow hardware. Seed 120s unless the user set their own.
+     * One-time host tuning (only fills keys the user has not set):
+     * - `assetFetchTimeout` 120s: the 30s default can abort local list loads
+     *   while the renderer main thread is busy compiling other lists.
+     * - `cacheStorageMultithread` 0: forces in-thread s14e (de)serialization.
+     *   The default (2) spawns module Workers; a worker that never answers
+     *   would hang the awaited cache writes on the boot path forever.
      */
     private fun seedBootHiddenSettings(store: ExtensionJsonStorage) {
         runCatching {
             val current = store.get("hiddenSettings").optJSONObject("hiddenSettings")
                 ?: JSONObject()
+            var dirty = false
             if (!current.has("assetFetchTimeout")) {
                 current.put("assetFetchTimeout", 120)
+                dirty = true
+            }
+            if (!current.has("cacheStorageMultithread")) {
+                current.put("cacheStorageMultithread", 0)
+                dirty = true
+            }
+            if (dirty) {
                 store.setAll(JSONObject().put("hiddenSettings", current))
             }
         }
@@ -897,7 +908,25 @@ class ExtensionRuntime(
                 "storage.local.set" -> {
                     val store = jsonStorage ?: return replyLater(null, null)
                     val items = payload.optJSONObject("items") ?: JSONObject()
-                    val changes = store.setAll(items)
+                    // Defense in depth (the shim already drops these): never
+                    // persist values whose serialization is huge — rewriting
+                    // the whole store file around a multi-MB value per set
+                    // stalls background boot. The set still reports success;
+                    // the value lives on in the page-side cache only.
+                    val kept = JSONObject()
+                    items.keys().forEach { key ->
+                        val value = items.opt(key)
+                        val text = value?.toString()
+                        if (text == null || text.length <= MAX_PERSIST_VALUE_CHARS) {
+                            kept.put(key, value)
+                        } else {
+                            Log.w(
+                                LOG_TAG,
+                                "storage.local.set dropping oversized value key=$key chars=${text.length}",
+                            )
+                        }
+                    }
+                    val changes = store.setAll(kept)
                     fireStorageChanged(changes)
                     replyLater(null, null)
                 }
@@ -1589,6 +1618,7 @@ class ExtensionRuntime(
         const val WINDOW_ID = 1
         private const val LOG_TAG = "LwmadeUbo"
         private const val LARGE_BRIDGE_MESSAGE_CHARS = 2_000_000
+        private const val MAX_PERSIST_VALUE_CHARS = 4_000_000
 
         private const val SHIM_BACKGROUND_ASSET = "ubo-shim/background.js"
         private const val SHIM_CONTENT_ASSET = "ubo-shim/content.js"
