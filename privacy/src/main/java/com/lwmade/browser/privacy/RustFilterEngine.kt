@@ -24,6 +24,9 @@ class RustFilterEngine : FilterEngine {
 
     private var handle: Long = 0L
 
+    @Volatile
+    private var loadError: String? = null
+
     init {
         try {
             System.loadLibrary(LIBRARY_NAME)
@@ -38,9 +41,6 @@ class RustFilterEngine : FilterEngine {
             loadError = t.message
         }
     }
-
-    @Volatile
-    private var loadError: String? = null
 
     /** Why loading failed, when [isAvailable] is false. Shown in the UI. */
     val unavailableReason: String?
