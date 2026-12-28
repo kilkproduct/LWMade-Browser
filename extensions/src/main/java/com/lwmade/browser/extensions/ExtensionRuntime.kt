@@ -83,6 +83,7 @@ class ExtensionRuntime(
 
     private val running = AtomicBoolean(false)
     private val installInFlight = AtomicBoolean(false)
+    private val bgRestartCount = AtomicInteger(0)
     @Volatile private var startedAtMs = 0L
     @Volatile private var bgReady = false
     @Volatile private var installed: InstalledExtension? = null
@@ -209,6 +210,7 @@ class ExtensionRuntime(
 
     fun setEnabled(enabled: Boolean) {
         if (enabled) {
+            bgRestartCount.set(0)
             if (installed == null) {
                 startAsync()
             } else if (!running.get()) {
@@ -396,7 +398,7 @@ class ExtensionRuntime(
         val webView = tabWebViewProvider?.invoke(tabKey) ?: return
         val prepared = preparedTabs[webView] ?: return
         if (running.get() && !prepared.docStartOk) {
-            webView.evaluateJavascript(buildContentScript(prepared), null)
+            runCatching { webView.evaluateJavascript(buildContentScript(prepared), null) }
         }
     }
 
@@ -557,12 +559,16 @@ class ExtensionRuntime(
         val script = "window.__lwmadeWebRequest && window.__lwmadeWebRequest(" +
             JSONObject.quote(details.toString()) + ")"
         mainHandler.post {
-            webView.evaluateJavascript(script) { value ->
-                val cancel = parseWebRequestResult(value)
-                if (cancel != null) {
-                    resultCancel = cancel
-                    verdictCache[cacheKey] = cancel
+            try {
+                webView.evaluateJavascript(script) { value ->
+                    val cancel = parseWebRequestResult(value)
+                    if (cancel != null) {
+                        resultCancel = cancel
+                        verdictCache[cacheKey] = cancel
+                    }
+                    latch.countDown()
                 }
+            } catch (t: Throwable) {
                 latch.countDown()
             }
         }
@@ -626,6 +632,31 @@ class ExtensionRuntime(
             val uri = request.url ?: return null
             if (uri.host != HOST) return null
             return serveExtensionFile(uri.path ?: return null)
+        }
+
+        /**
+         * A dead renderer must never take the app process with it (the
+         * default behavior kills the process). Mark not-ready, drop the dead
+         * WebView, and restart a bounded number of times; beyond that the
+         * runtime stays down and request decisions fail open.
+         */
+        override fun onRenderProcessGone(view: WebView): Boolean {
+            bgReady = false
+            verdictCache.clear()
+            val restarts = bgRestartCount.incrementAndGet()
+            mainHandler.post {
+                runCatching { view.destroy() }
+                if (bgWebView === view) bgWebView = null
+                if (running.get() && restarts <= MAX_BG_RESTARTS) {
+                    scope.launch {
+                        delay(1000)
+                        if (running.get()) startBackground()
+                    }
+                } else {
+                    running.set(false)
+                }
+            }
+            return true
         }
     }
 
@@ -1431,6 +1462,7 @@ class ExtensionRuntime(
         private const val SHIM_BACKGROUND_ASSET = "ubo-shim/background.js"
         private const val SHIM_CONTENT_ASSET = "ubo-shim/content.js"
         private const val MAX_CACHE_ENTRIES = 4096
+        private const val MAX_BG_RESTARTS = 3
         private const val DECISION_TIMEOUT_MS = 80L
         private const val SUSPEND_WINDOW_MS = 20_000L
 
