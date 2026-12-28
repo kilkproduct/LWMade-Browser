@@ -160,7 +160,7 @@ class FingerprintShieldInstrumentedTest {
             var diagRtcType = ""
             var diagInstalled = false
             var diagLdPatched = ""
-            var diagLdFiltered = -1""
+            var diagLdFiltered = -1
             var diagCandidateCount = -1
             var diagSample = ""
             val deadline = System.currentTimeMillis() + 30_000
