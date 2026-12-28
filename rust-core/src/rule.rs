@@ -286,7 +286,7 @@ pub fn pattern_matches(pattern: &str, url: &str, match_case: bool) -> bool {
 
     // Parse anchors.
     let mut body_start = 0usize;
-    let left = if pattern_chars.starts_with(&['|', '|']) {
+    let left = if pattern_chars.len() >= 2 && pattern_chars[0] == '|' && pattern_chars[1] == '|' {
         body_start = 2;
         LeftAnchor::Host
     } else if pattern_chars.first() == Some(&'|') {

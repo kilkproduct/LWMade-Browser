@@ -13,7 +13,14 @@ jobs:
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
       - name: cargo test (rust-core)
-        run: cargo test --manifest-path rust-core/Cargo.toml
+        run: |
+          status=0
+          cargo test --manifest-path rust-core/Cargo.toml > cargo-test.log 2>&1 || status=$?
+          tail -40 cargo-test.log
+          if [ "$status" -ne 0 ]; then
+            grep -E '^error' cargo-test.log | head -5 | while IFS= read -r line; do echo "::error::$line"; done || true
+            exit "$status"
+          fi
       - name: Mirror harness (supplementary, toolchain-free environments)
         run: python3 tools/verify_filter_logic.py
 
@@ -38,6 +45,7 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          export PATH="$SDK_ROOT/cmdline-tools/latest/bin:$SDK_ROOT/platform-tools:$PATH"
           ls "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           sdkmanager --version
       - name: Install SDK components
@@ -68,6 +76,7 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          export PATH="$SDK_ROOT/cmdline-tools/latest/bin:$SDK_ROOT/platform-tools:$PATH"
           ls "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           sdkmanager --version
       - name: Install NDK + cargo-ndk

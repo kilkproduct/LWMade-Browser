@@ -37,13 +37,6 @@ fn engine_ref<'a>(handle: jlong) -> Option<&'a FilterEngine> {
     }
 }
 
-fn arg_string(env: &mut JNIEnv, value: &JString) -> String {
-    match env.get_string(value) {
-        Ok(s) => String::from(s),
-        Err(_) => String::new(),
-    }
-}
-
 fn return_string(env: &JNIEnv, value: &str) -> jstring {
     match env.new_string(value) {
         Ok(s) => s.into_raw(),
@@ -83,7 +76,10 @@ pub extern "system" fn Java_com_lwmade_browser_privacy_RustFilterEngine_nativeLo
     handle: jlong,
     text: JString,
 ) -> jstring {
-    let text = arg_string(&mut env, &text);
+    let text = match env.get_string(&text) {
+        Ok(s) => String::from(s),
+        Err(_) => String::new(),
+    };
     let summary = run(
         || match engine_mut(handle) {
             Some(engine) => {
@@ -111,8 +107,14 @@ pub extern "system" fn Java_com_lwmade_browser_privacy_RustFilterEngine_nativeCh
     source_url: JString,
     request_type: jint,
 ) -> jint {
-    let url = arg_string(&mut env, &url);
-    let source_url = arg_string(&mut env, &source_url);
+    let url = match env.get_string(&url) {
+        Ok(s) => String::from(s),
+        Err(_) => String::new(),
+    };
+    let source_url = match env.get_string(&source_url) {
+        Ok(s) => String::from(s),
+        Err(_) => String::new(),
+    };
     let rt = ResourceType::from_code(request_type);
     run(
         || match engine_ref(handle) {
