@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds rust-core for Android ABIs into app/src/main/jniLibs/.
-# Prerequisites (see BUILDING.md):
+# Prerequisites (see docs/BUILDING.md):
 #   - Rust stable toolchain (rustup) with Android targets installed
 #   - cargo-ndk:  cargo install cargo-ndk
 #   - Android NDK (set ANDROID_NDK_HOME, or ANDROID_HOME with an ndk/ dir)
@@ -33,12 +33,14 @@ for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
     rustup target add "$target" >/dev/null 2>&1 || true
 done
 
-mkdir -p app/src/main/jniLibs
-cargo ndk \
+mkdir -p "$ROOT/app/src/main/jniLibs"
+# cargo-ndk reads Cargo.toml from the current directory, so run it from
+# rust-core/ and point -o back at the app's jniLibs.
+(cd "$ROOT/rust-core" && cargo ndk \
     -t arm64-v8a -t armeabi-v7a -t x86_64 \
-    -o app/src/main/jniLibs \
-    build --release --manifest-path rust-core/Cargo.toml
+    -o "$ROOT/app/src/main/jniLibs" \
+    build --release)
 
 echo "Built Android libraries:"
-find app/src/main/jniLibs -name 'liblwmade_core.so' -print
+find "$ROOT/app/src/main/jniLibs" -name 'liblwmade_core.so' -print
 echo "Now run: ./gradlew assembleDebug"

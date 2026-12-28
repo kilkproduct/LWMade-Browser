@@ -192,7 +192,8 @@ fn is_separator(c: char) -> bool {
 /// Lower-case only the host portion of `chars` (used with `$match-case`).
 fn lowercase_host(chars: &mut [char], url: &str) {
     if let Some((s, e)) = host_range(url) {
-        for c in &mut chars[s..e.min(chars.len())] {
+        let end = e.min(chars.len());
+        for c in &mut chars[s..end] {
             *c = c.to_ascii_lowercase();
         }
     }

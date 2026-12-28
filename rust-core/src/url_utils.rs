@@ -17,7 +17,7 @@ const MULTI_PART_SUFFIXES: &[&str] = &[
 /// Character-index range `[start, end)` of the host inside `url`, if any.
 pub fn host_range(url: &str) -> Option<(usize, usize)> {
     let chars: Vec<char> = url.chars().collect();
-    let mut start = 0usize;
+    let start: usize;
 
     // Strip scheme: "scheme://" or protocol-relative "//".
     // Without an authority marker there is no host ("about:blank", "data:…"),

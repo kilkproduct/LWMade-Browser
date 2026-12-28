@@ -120,7 +120,7 @@ jobs:
           export NDK_HOME="$ANDROID_NDK_HOME"
           mkdir -p app/src/main/jniLibs
           status=0
-          cargo ndk -t arm64-v8a -o app/src/main/jniLibs build --release --manifest-path rust-core/Cargo.toml > cargo-ndk.log 2>&1 || status=$?
+          (cd rust-core && cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release) > cargo-ndk.log 2>&1 || status=$?
           tail -40 cargo-ndk.log
           if [ "$status" -eq 0 ]; then
             find app/src/main/jniLibs -name 'liblwmade_core.so' -print
