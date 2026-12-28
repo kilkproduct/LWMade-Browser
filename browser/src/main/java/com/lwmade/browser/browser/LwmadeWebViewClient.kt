@@ -145,6 +145,9 @@ class LwmadeWebViewClient(
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
         if (url != null && UrlUtils.isHttpOrHttps(url)) {
             currentPageUrl = url
+            // Main-world shield install (document-start scripts run in a
+            // world that cannot see the page's RTCPeerConnection).
+            runCatching { FingerprintShield.injectNow(view, configProvider()) }
             callbacks.onPageStarted(url)
         }
     }

@@ -207,9 +207,24 @@ class ExtensionRuntime(
 
     /** Compact boot-state summary for tests/diagnostics (no user data). */
     val debugStatus: String
-        get() = "running=${running.get()} ready=$bgReady extDir=${extDir != null} " +
-            "storageListener=$storageListenerActive startedAtMs=$startedAtMs " +
-            "lastError=${lastBootError ?: "none"}"
+        get() {
+            val storeInfo = runCatching {
+                val snap = jsonStorage?.snapshot() ?: JSONObject()
+                val avail = snap.optJSONObject("availableFilterLists")
+                val counts = if (avail == null) {
+                    "absent"
+                } else {
+                    avail.keys().asSequence().take(8).joinToString(",") { k ->
+                        "$k:${avail.optJSONObject(k)?.optInt("entryCount", -1) ?: -1}"
+                    }.ifEmpty { "empty" }
+                }
+                val selfieLen = snap.opt("selfie")?.toString()?.length ?: -1
+                "storeN=${snap.length()} lists=$counts selfieLen=$selfieLen"
+            }.getOrDefault("storeInfo=unavailable")
+            return "running=${running.get()} ready=$bgReady extDir=${extDir != null} " +
+                "storageListener=$storageListenerActive startedAtMs=$startedAtMs " +
+                "lastError=${lastBootError ?: "none"} $storeInfo"
+        }"
 
     // =========================================================================
     // Lifecycle

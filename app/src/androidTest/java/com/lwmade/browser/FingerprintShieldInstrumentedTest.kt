@@ -49,6 +49,9 @@ class FingerprintShieldInstrumentedTest {
                 settings.javaScriptEnabled = true
                 FingerprintShield.registerIfEnabled(this, PrivacyConfig())
                 webViewClient = object : WebViewClient() {
+                    override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                        FingerprintShield.injectNow(view, PrivacyConfig())
+                    }
                     override fun onPageFinished(view: WebView, url: String) {
                         pageLoaded.countDown()
                     }

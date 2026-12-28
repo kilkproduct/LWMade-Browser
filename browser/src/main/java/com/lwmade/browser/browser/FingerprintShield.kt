@@ -50,6 +50,24 @@ object FingerprintShield {
         }
     }
 
+    /**
+     * Runs the shield in the page's main world. Document-start scripts
+     * execute in a world whose window expandos and RTCPeerConnection are
+     * not the page's (canvas prototype patches are visible to the page,
+     * but window.__lwmadeFp* markers and RTCPeerConnection are not — see
+     * instrumented run 52382756881: installed=false, stage empty, while
+     * canvas farbling worked). The WebRTC defenses therefore must also be
+     * installed from the main world at page start.
+     */
+    fun injectNow(webView: WebView, config: PrivacyConfig) {
+        if (!config.fingerprintProtectionEnabled) return
+        try {
+            webView.evaluateJavascript(SCRIPT, null)
+        } catch (t: Throwable) {
+            // Best-effort defense in depth: never break page loading for it.
+        }
+    }
+
     private val ORIGIN_RULES = setOf("http://*/*", "https://*/*")
 
     private const val SCRIPT = """
