@@ -1,0 +1,148 @@
+package com.lwmade.browser
+
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import com.lwmade.browser.browser.FingerprintShield
+import com.lwmade.browser.privacy.PrivacyConfig
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * The document-start fingerprint shield in a real WebView: canvas readbacks
+ * are deterministically farbled per origin (changed, but stable across
+ * repeated reads), and WebRTC never exposes private-address ICE candidates.
+ */
+class FingerprintShieldInstrumentedTest {
+
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+
+    private fun evalOnMain(webView: WebView, script: String): String? {
+        val latch = CountDownLatch(1)
+        val result = AtomicReference<String?>()
+        instrumentation.runOnMainSync {
+            webView.evaluateJavascript(script) { value ->
+                result.set(value)
+                latch.countDown()
+            }
+        }
+        latch.await(15, TimeUnit.SECONDS)
+        val raw = result.get() ?: return null
+        if (raw == "null") return null
+        return runCatching { JSONArray("[$raw]").optString(0) }.getOrNull()
+    }
+
+    @Test
+    fun canvasReadbackIsFarbleConsistentAndWebRtcHidesPrivateCandidates() {
+        val context = ApplicationProvider.getApplicationContext<LwmadeApplication>()
+        val pageLoaded = CountDownLatch(1)
+        lateinit var webView: WebView
+        instrumentation.runOnMainSync {
+            webView = WebView(context).apply {
+                settings.javaScriptEnabled = true
+                FingerprintShield.registerIfEnabled(this, PrivacyConfig())
+                webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView, url: String) {
+                        pageLoaded.countDown()
+                    }
+                }
+                loadUrl("https://example.com/")
+            }
+        }
+        try {
+            assertTrue("example.com should load", pageLoaded.await(60, TimeUnit.SECONDS))
+
+            val canvasJson = evalOnMain(
+                webView,
+                """
+                (function(){
+                  var out = {};
+                  try {
+                    var c = document.createElement('canvas'); c.width = 8; c.height = 8;
+                    var ctx = c.getContext('2d');
+                    ctx.fillStyle = 'rgb(128,128,128)'; ctx.fillRect(0, 0, 8, 8);
+                    var d1 = ctx.getImageData(0, 0, 8, 8).data;
+                    var d2 = ctx.getImageData(0, 0, 8, 8).data;
+                    var diff = 0, consistent = true;
+                    for (var i = 0; i < d1.length; i++) {
+                      if (d1[i] !== 128) { diff++; }
+                      if (d1[i] !== d2[i]) { consistent = false; }
+                    }
+                    out.farbled = diff > 0;
+                    out.consistent = consistent;
+                    out.dataUrlConsistent = (c.toDataURL() === c.toDataURL());
+                  } catch (e) { out.error = String(e); }
+                  return JSON.stringify(out);
+                })()
+                """.trimIndent(),
+            )
+            val canvas = JSONObject(canvasJson ?: "{}")
+            assertTrue("canvas error: ${canvas.optString("error")}", canvas.optBoolean("farbled"))
+            assertTrue("farbling must be stable within a site", canvas.optBoolean("consistent"))
+            assertTrue("toDataURL must be stable within a site", canvas.optBoolean("dataUrlConsistent"))
+
+            val rtcJson = evalOnMain(
+                webView,
+                """
+                (function(){
+                  window.__lmRtc = { candidates: [], done: false, error: '' };
+                  var rePriv = /(^|\s)(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+)(\s|$)/;
+                  try {
+                    var pc = new RTCPeerConnection({ iceServers: [] });
+                    pc.onicecandidate = function (e) {
+                      if (e.candidate) { window.__lmRtc.candidates.push(e.candidate.candidate); }
+                    };
+                    pc.createDataChannel('probe');
+                    pc.createOffer().then(function (o) { return pc.setLocalDescription(o); })
+                      .then(function () {
+                        setTimeout(function () {
+                          var priv = window.__lmRtc.candidates.some(function (c) { return rePriv.test(c); });
+                          var sdp = (pc.localDescription && pc.localDescription.sdp) || '';
+                          window.__lmRtc.hasPrivate = priv || rePriv.test(sdp.replace(/a=candidate:/g, ' '));
+                          window.__lmRtc.done = true;
+                        }, 4000);
+                      })
+                      .catch(function (e) {
+                        window.__lmRtc.error = String(e);
+                        window.__lmRtc.done = true;
+                      });
+                  } catch (e) {
+                    window.__lmRtc.error = String(e);
+                    window.__lmRtc.done = true;
+                  }
+                  return 'started';
+                })()
+                """.trimIndent(),
+            )
+            assertTrue("rtc probe failed to start: $rtcJson", rtcJson != null)
+
+            var done = false
+            var hasPrivate = true
+            val deadline = System.currentTimeMillis() + 30_000
+            while (!done && System.currentTimeMillis() < deadline) {
+                Thread.sleep(500)
+                val poll = evalOnMain(
+                    webView,
+                    "JSON.stringify({done: window.__lmRtc.done, hasPrivate: !!window.__lmRtc.hasPrivate, error: window.__lmRtc.error || ''})",
+                )
+                val obj = JSONObject(poll ?: "{}")
+                done = obj.optBoolean("done")
+                hasPrivate = obj.optBoolean("hasPrivate", true)
+                if (done) {
+                    assertTrue("rtc error: ${obj.optString("error")}", obj.optString("error").isEmpty())
+                }
+            }
+            assertTrue("rtc gathering should finish", done)
+            assertFalse("private ICE candidates must be filtered", hasPrivate)
+        } finally {
+            instrumentation.runOnMainSync { runCatching { webView.destroy() } }
+        }
+    }
+}

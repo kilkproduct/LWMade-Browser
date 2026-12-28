@@ -54,14 +54,18 @@ data class FingerprintDefense(
 )
 
 /**
- * Anti-fingerprinting policy for milestone 1.
+ * Anti-fingerprinting policy.
  *
- * Principles (spec §7): only supported APIs are used; no generic JavaScript
- * injection into pages; no per-load randomisation (which would make each
- * visit *more* unique). Brave's Chromium-level protections (canvas/WebGL
- * farbling, renderer patches) cannot be transplanted into System WebView —
- * WebView exposes no hooks for them — so they are reported as UNSUPPORTED
- * rather than faked. See docs/PRIVACY.md for the full table.
+ * Principles (spec §7): protections must be real and honestly labelled.
+ * System WebView has no native canvas/WebGL/WebRTC privacy switches, so
+ * where only JavaScript-level mitigation exists (document-start readback
+ * farbling, ICE candidate filtering in `FingerprintShield`) the surface is
+ * reported PARTIAL, never SUPPORTED: a determined site can detect wrapped
+ * prototypes, and surfaces with no usable hook (screen size, timezone,
+ * text-width font enumeration) stay UNSUPPORTED. Noise is seeded per
+ * origin + position so repeat visits to the same site are consistent —
+ * per-load randomisation would make each visit *more* unique. See
+ * docs/PRIVACY.md for the full table.
  */
 object FingerprintPolicy {
 
@@ -89,9 +93,27 @@ object FingerprintPolicy {
             ),
             FingerprintDefense(
                 area = "Canvas & graphics fingerprinting",
-                status = DefenseStatus.UNSUPPORTED,
-                detail = "Some sites can recognize your device from how it draws graphics and " +
-                    "plays audio. Android doesn't let this browser stop that, so we don't pretend to.",
+                status = if (on) DefenseStatus.PARTIAL else DefenseStatus.UNSUPPORTED,
+                detail = if (on) {
+                    "Graphics readouts sites collect are slightly altered per site (the same " +
+                        "way on every visit to that site), so your device looks less distinctive. " +
+                        "This only partly helps: determined sites can still detect the alteration, " +
+                        "and audio fingerprinting is not covered."
+                } else {
+                    "Sites get exact graphics readouts while fingerprint defenses are off. " +
+                        "Turn them on in Settings to enable the partial protection."
+                },
+            ),
+            FingerprintDefense(
+                area = "Installed fonts",
+                status = if (on) DefenseStatus.PARTIAL else DefenseStatus.UNSUPPORTED,
+                detail = if (on) {
+                    "Rendered text pixels are altered like other graphics, but sites can still " +
+                        "estimate your installed fonts from text widths. Android offers no font " +
+                        "allowlist for WebView, so this remains partly exposed."
+                } else {
+                    "Sites can enumerate installed fonts while fingerprint defenses are off."
+                },
             ),
             FingerprintDefense(
                 area = "Screen size & device details",
@@ -113,8 +135,14 @@ object FingerprintPolicy {
             FingerprintDefense(
                 area = "Voice & video chat (WebRTC)",
                 status = DefenseStatus.PARTIAL,
-                detail = "During voice or video chat, a site may learn your local network " +
-                    "address. Android gives this browser no switch to hide it.",
+                detail = if (on) {
+                    "Local network addresses in voice/video chat connections are filtered out. " +
+                        "The site can still learn your public IP address during a call — no " +
+                        "browser setting can hide that without a relay service."
+                } else {
+                    "During voice or video chat, a site may learn your local network address. " +
+                        "Turn on fingerprint defenses to filter those out."
+                },
             ),
         )
     }
