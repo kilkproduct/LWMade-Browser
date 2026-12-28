@@ -1,0 +1,161 @@
+package com.lwmade.browser.browser
+
+import android.graphics.Bitmap
+import android.net.Uri
+import android.net.http.SslErrorHandler
+import android.webkit.SslError
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import com.lwmade.browser.privacy.Decision
+import com.lwmade.browser.privacy.FilterEngine
+import com.lwmade.browser.privacy.PrivacyConfig
+import com.lwmade.browser.privacy.UrlUtils
+import java.io.ByteArrayInputStream
+
+/** Events from the WebView client, consumed by the browser layer (ViewModel). */
+interface WebViewClientCallbacks {
+    fun onPageStarted(url: String)
+    fun onPageFinished(url: String, title: String)
+    fun onVisitedHistory(url: String, isReload: Boolean)
+    fun onBlockedRequest(url: String)
+    fun onExceptionRequest(url: String) {}
+    fun onReceivedError(url: String, description: String, isMainFrame: Boolean)
+    fun onReceivedHttpError(url: String, statusCode: Int, isMainFrame: Boolean) {}
+    /** @return true if the scheme was handed off (tel:, mailto:, …). */
+    fun onExternalScheme(uri: Uri): Boolean
+}
+
+/**
+ * Request interception and navigation policy — the heart of ad/tracker blocking.
+ *
+ * Blocking path: [shouldInterceptRequest] consults the Rust filter engine for
+ * http/https/ws/wss requests and substitutes an empty response for blocked
+ * ones. Known coverage limits (service workers, cached responses, native
+ * requests, WebSockets on some WebView builds — see
+ * docs/WEBVIEW_LIMITATIONS.md) apply; nothing here claims otherwise.
+ */
+class LwmadeWebViewClient(
+    private val filterEngine: FilterEngine,
+    private val configProvider: () -> PrivacyConfig,
+    private val callbacks: WebViewClientCallbacks,
+) : WebViewClient() {
+
+    @Suppress("DEPRECATION") // pre-API-21 overload; our minSdk is 26, kept for completeness
+    override fun shouldInterceptRequest(view: WebView, url: String?): WebResourceResponse? = null
+
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+        val url = request.url?.toString() ?: return null
+        val scheme = UrlUtils.schemeOf(url)
+        // Only network schemes are classified; data:/blob:/about: etc. pass through.
+        if (scheme !in INTERCEPTABLE_SCHEMES) return null
+
+        val config = configProvider()
+        if (!config.blockingEnabled || !filterEngine.isAvailable) return null
+
+        val sourceUrl = view.url ?: ""
+        val type = if (scheme == "ws" || scheme == "wss") {
+            com.lwmade.browser.privacy.ResourceType.WEBSOCKET
+        } else {
+            ResourceTypeInference.infer(url, request.requestHeaders ?: emptyMap(), request.isForMainFrame)
+        }
+
+        return when (filterEngine.check(url, sourceUrl, type)) {
+            Decision.BLOCK -> {
+                callbacks.onBlockedRequest(url)
+                emptyResponse()
+            }
+            Decision.EXCEPTION -> {
+                callbacks.onExceptionRequest(url)
+                null
+            }
+            Decision.ALLOW -> null
+        }
+    }
+
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        val uri = request.url ?: return true
+        return handleNavigation(uri)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return true
+        return handleNavigation(uri)
+    }
+
+    /**
+     * @return true when the WebView must NOT load the URL itself.
+     * http/https load normally; tel/mailto/sms/intent are handed to Android;
+     * everything else (file:, content:, javascript:, data:, …) is blocked.
+     */
+    private fun handleNavigation(uri: Uri): Boolean {
+        return when (uri.scheme?.lowercase()) {
+            "http", "https" -> false
+            "tel", "mailto", "sms", "intent", "market", "geo" -> callbacks.onExternalScheme(uri)
+            else -> true
+        }
+    }
+
+    override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+        if (url != null && UrlUtils.isHttpOrHttps(url)) callbacks.onPageStarted(url)
+    }
+
+    override fun onPageFinished(view: WebView, url: String?) {
+        if (url != null && UrlUtils.isHttpOrHttps(url)) {
+            callbacks.onPageFinished(url, view.title ?: "")
+        }
+    }
+
+    override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+        if (url != null && UrlUtils.isHttpOrHttps(url)) {
+            callbacks.onVisitedHistory(url, isReload)
+        }
+    }
+
+    override fun onReceivedError(
+        view: WebView,
+        request: WebResourceRequest,
+        error: WebResourceError,
+    ) {
+        val url = request.url?.toString().orEmpty()
+        callbacks.onReceivedError(
+            url = url,
+            description = error.description?.toString().orEmpty(),
+            isMainFrame = request.isForMainFrame,
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onReceivedError(
+        view: WebView,
+        errorCode: Int,
+        description: String?,
+        failingUrl: String?,
+    ) {
+        // Only reached on API < 23 in practice; log-shaped callback for parity.
+        callbacks.onReceivedError(failingUrl.orEmpty(), description.orEmpty(), isMainFrame = true)
+    }
+
+    override fun onReceivedHttpError(
+        view: WebView,
+        request: WebResourceRequest,
+        errorResponse: WebResourceResponse,
+    ) {
+        callbacks.onReceivedHttpError(
+            url = request.url?.toString().orEmpty(),
+            statusCode = errorResponse.statusCode,
+            isMainFrame = request.isForMainFrame,
+        )
+    }
+
+    companion object {
+        private val INTERCEPTABLE_SCHEMES = setOf("http", "https", "ws", "wss")
+
+        /** Empty 200 response substituted for blocked requests. */
+        fun emptyResponse(): WebResourceResponse =
+            WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+    }
+}

@@ -1,0 +1,811 @@
+package com.lwmade.browser.ui.viewmodel
+
+import android.app.DownloadManager
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.lwmade.browser.browser.DownloadHandler
+import com.lwmade.browser.browser.LwmadeWebChromeClient
+import com.lwmade.browser.browser.LwmadeWebViewClient
+import com.lwmade.browser.browser.TabManager
+import com.lwmade.browser.browser.TabState
+import com.lwmade.browser.browser.UrlResolver
+import com.lwmade.browser.browser.WebChromeClientCallbacks
+import com.lwmade.browser.browser.WebViewClientCallbacks
+import com.lwmade.browser.browser.WebViewConfigurator
+import com.lwmade.browser.browser.WebViewPool
+import com.lwmade.browser.extensions.ExtensionManager
+import com.lwmade.browser.extensions.InstallError
+import com.lwmade.browser.extensions.InstallResult
+import com.lwmade.browser.extensions.InstalledExtension
+import com.lwmade.browser.privacy.EngineStats
+import com.lwmade.browser.privacy.PrivacyConfig
+import com.lwmade.browser.storage.AppSettings
+import com.lwmade.browser.storage.Bookmark
+import com.lwmade.browser.storage.DownloadRecord
+import com.lwmade.browser.storage.FilterListStore
+import com.lwmade.browser.storage.HistoryEntry
+import com.lwmade.browser.storage.StoredFilterList
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** A download waiting for the user's confirmation (Settings → confirm downloads). */
+data class PendingDownload(
+    val url: String,
+    val userAgent: String?,
+    val contentDisposition: String?,
+    val mimeType: String?,
+    val contentLength: Long,
+)
+
+/** Fullscreen custom view currently shown over the browser (e.g. video). */
+data class FullscreenState(
+    val view: View,
+    val callback: WebChromeClient.CustomViewCallback,
+)
+
+/**
+ * Single owner of browser UI state: tabs, privacy stats, libraries
+ * (bookmarks/history/downloads), filter lists, and extensions.
+ *
+ * The WebViews themselves live in [WebViewPool]; this class never holds a
+ * View except the transient fullscreen custom view handed to us by WebView.
+ */
+class BrowserViewModel(
+    private val deps: AppDependencies,
+) : ViewModel() {
+
+    val tabManager = TabManager()
+
+    val tabs: StateFlow<List<TabState>> = tabManager.tabs
+    val activeTabId: StateFlow<String?> = tabManager.activeTabId
+
+    private val pool = WebViewPool(deps.appContext) { privacyConfig() }
+
+    val settings: StateFlow<AppSettings> =
+        deps.settingsRepository.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+
+    private val _engineStats = MutableStateFlow(EngineStats(0, 0, 0))
+    val engineStats: StateFlow<EngineStats> = _engineStats.asStateFlow()
+
+    private val _ruleCount = MutableStateFlow(0)
+    val ruleCount: StateFlow<Int> = _ruleCount.asStateFlow()
+
+    val engineAvailable: Boolean get() = deps.filterEngine.isAvailable
+
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    private val _filterLists = MutableStateFlow<List<StoredFilterList>>(emptyList())
+    val filterLists: StateFlow<List<StoredFilterList>> = _filterLists.asStateFlow()
+
+    private val _bookmarks = MutableStateFlow<List<Bookmark>>(emptyList())
+    val bookmarks: StateFlow<List<Bookmark>> = _bookmarks.asStateFlow()
+
+    private val _historyEntries = MutableStateFlow<List<HistoryEntry>>(emptyList())
+    val historyEntries: StateFlow<List<HistoryEntry>> = _historyEntries.asStateFlow()
+
+    private val _downloads = MutableStateFlow<List<DownloadRecord>>(emptyList())
+    val downloads: StateFlow<List<DownloadRecord>> = _downloads.asStateFlow()
+
+    private val _extensions = MutableStateFlow<List<InstalledExtension>>(emptyList())
+    val extensions: StateFlow<List<InstalledExtension>> = _extensions.asStateFlow()
+
+    private val _isCurrentBookmarked = MutableStateFlow(false)
+    val isCurrentBookmarked: StateFlow<Boolean> = _isCurrentBookmarked.asStateFlow()
+
+    private val _pendingDownload = MutableStateFlow<PendingDownload?>(null)
+    val pendingDownload: StateFlow<PendingDownload?> = _pendingDownload.asStateFlow()
+
+    private val _fullscreen = MutableStateFlow<FullscreenState?>(null)
+    val fullscreen: StateFlow<FullscreenState?> = _fullscreen.asStateFlow()
+
+    private val downloadHandler = DownloadHandler(deps.appContext, deps.downloadRepository)
+    private val pendingNavigations = mutableMapOf<String, String>()
+    private val defaultUserAgents = mutableMapOf<String, String?>()
+
+    val activeTab: TabState? get() = tabManager.activeTab
+
+    fun privacyConfig(): PrivacyConfig {
+        val s = settings.value
+        return PrivacyConfig(
+            blockingEnabled = s.blockingEnabled,
+            safeBrowsingEnabled = s.safeBrowsingEnabled,
+            fingerprintProtectionEnabled = s.fingerprintProtectionEnabled,
+            thirdPartyCookiesBlocked = s.thirdPartyCookiesBlocked,
+            javaScriptEnabled = s.javaScriptEnabled,
+        )
+    }
+
+    init {
+        viewModelScope.launch {
+            // Restore non-private tabs from the previous session, if enabled.
+            val restoreEnabled = deps.settingsRepository.settings.first().restoreTabsOnStartup
+            if (restoreEnabled) {
+                deps.settingsRepository.tabRestoreUrls.first().forEach { url ->
+                    tabManager.restoreTab(url)
+                }
+            }
+            if (tabManager.tabs.value.isEmpty()) {
+                tabManager.createTab(isPrivate = false)
+            }
+            // Persist restorable URLs whenever the tab set changes.
+            launch {
+                tabManager.tabs
+                    .map { tabs -> tabs.filter { !it.isPrivate && it.url.isNotBlank() }.map { it.url } }
+                    .distinctUntilChanged()
+                    .collect { urls ->
+                        if (settings.value.restoreTabsOnStartup) {
+                            runCatching { deps.settingsRepository.setTabRestoreUrls(urls) }
+                        }
+                    }
+            }
+            // Keep the bookmark star in sync with the active tab.
+            launch {
+                tabManager.activeTabId.collect { syncBookmarkState() }
+            }
+            poolReconfigureOnSettingsChange()
+        }
+
+        viewModelScope.launch {
+            refreshFilterLists()
+            reloadEnabledFilterListsIntoEngine()
+            refreshEngineStats()
+            refreshBookmarks()
+            refreshHistory()
+            refreshDownloads()
+            refreshExtensions()
+        }
+    }
+
+    private fun poolReconfigureOnSettingsChange() {
+        viewModelScope.launch {
+            settings.collect { pool.reconfigureAll() }
+        }
+    }
+
+    // -- WebView wiring -------------------------------------------------------
+
+    fun webViewFor(tabId: String): WebView {
+        val newlyCreated = pool.peek(tabId) == null
+        val webView = pool.getOrCreate(tabId) { clientsFor(tabId) }
+        if (tabId !in defaultUserAgents) {
+            defaultUserAgents[tabId] = webView.settings.userAgentString
+        }
+        if (newlyCreated) {
+            val tab = tabs.value.firstOrNull { it.id == tabId }
+            if (tab?.desktopMode == true) {
+                WebViewConfigurator.applyDesktopMode(webView, true, defaultUserAgents[tabId])
+            }
+        }
+        return webView
+    }
+
+    fun consumePendingNavigation(tabId: String): String? = pendingNavigations.remove(tabId)
+
+    private fun clientsFor(tabId: String): Pair<LwmadeWebViewClient, LwmadeWebChromeClient> {
+        val viewCallbacks = object : WebViewClientCallbacks {
+            override fun onPageStarted(url: String) {
+                tabManager.updateTab(tabId) { it.copy(url = url, loading = true, progress = 0) }
+                pool.peek(tabId)?.let { webView ->
+                    runCatching {
+                        deps.contentScriptInjector.injectMatching(webView, url, com.lwmade.browser.extensions.ContentScriptInjector.Phase.START)
+                    }
+                }
+            }
+
+            override fun onPageFinished(url: String, title: String) {
+                val webView = pool.peek(tabId)
+                tabManager.updateTab(tabId) {
+                    it.copy(
+                        url = url,
+                        title = title,
+                        loading = false,
+                        progress = 100,
+                        canGoBack = webView?.canGoBack() ?: false,
+                        canGoForward = webView?.canGoForward() ?: false,
+                    )
+                }
+                val tab = tabs.value.firstOrNull { it.id == tabId }
+                if (tab != null && !tab.isPrivate) {
+                    viewModelScope.launch {
+                        deps.historyRepository.add(
+                            HistoryEntry(url = url, title = title.ifBlank { url }, visitedAtEpochMs = System.currentTimeMillis()),
+                        )
+                    }
+                }
+                webView?.let { wv ->
+                    runCatching {
+                        deps.contentScriptInjector.injectMatching(wv, url, com.lwmade.browser.extensions.ContentScriptInjector.Phase.END)
+                    }
+                }
+            }
+
+            override fun onVisitedHistory(url: String, isReload: Boolean) {
+                if (!isReload) tabManager.updateTab(tabId) { it.copy(url = url) }
+            }
+
+            override fun onBlockedRequest(url: String) {
+                tabManager.recordBlocked(tabId)
+                refreshEngineStats()
+            }
+
+            override fun onExceptionRequest(url: String) {
+                refreshEngineStats()
+            }
+
+            override fun onReceivedError(url: String, description: String, isMainFrame: Boolean) {
+                if (isMainFrame) {
+                    tabManager.updateTab(tabId) { it.copy(loading = false) }
+                    showMessage(description.ifBlank { "Failed to load page" })
+                }
+            }
+
+            override fun onExternalScheme(uri: Uri): Boolean {
+                return try {
+                    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    deps.appContext.startActivity(intent)
+                    true
+                } catch (e: Exception) {
+                    showMessage("No app can open this link")
+                    true
+                }
+            }
+        }
+
+        val chromeCallbacks = object : WebChromeClientCallbacks {
+            override fun onProgressChanged(progress: Int) {
+                tabManager.updateTab(tabId) { it.copy(progress = progress, loading = progress in 1..99) }
+            }
+
+            override fun onReceivedTitle(title: String) {
+                tabManager.updateTab(tabId) { it.copy(title = title) }
+            }
+
+            override fun onReceivedFavicon(icon: Bitmap?) {
+                // Favicons are not persisted in milestone 1 (no bitmap storage);
+                // the tab switcher falls back to title/initials. Documented in PRIVACY.md.
+            }
+
+            override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
+                _fullscreen.value = FullscreenState(view, callback)
+            }
+
+            override fun onHideCustomView() {
+                hideFullscreen()
+            }
+        }
+
+        return LwmadeWebViewClient(deps.filterEngine, { privacyConfig() }, viewCallbacks) to
+            LwmadeWebChromeClient(chromeCallbacks)
+    }
+
+    fun hideFullscreen() {
+        _fullscreen.value?.callback?.onCustomViewHidden()
+        _fullscreen.value = null
+    }
+
+    // -- Navigation -----------------------------------------------------------
+
+    fun navigateTo(input: String) {
+        val tab = activeTab ?: tabManager.createTab()
+        val resolved = UrlResolver.resolve(input, settings.value.searchEngine)
+        if (resolved == null) {
+            showMessage("That address can't be opened")
+            return
+        }
+        tabManager.updateTab(tab.id) { it.copy(url = resolved, title = "") }
+        val webView = pool.peek(tab.id)
+        if (webView != null) webView.loadUrl(resolved) else pendingNavigations[tab.id] = resolved
+    }
+
+    fun loadUrlInTab(tabId: String, url: String) {
+        tabManager.updateTab(tabId) { it.copy(url = url, title = "") }
+        val webView = pool.peek(tabId)
+        if (webView != null) webView.loadUrl(url) else pendingNavigations[tabId] = url
+    }
+
+    fun goBack() {
+        pool.peek(activeTabId.value ?: return)?.let { if (it.canGoBack()) it.goBack() }
+    }
+
+    fun goForward() {
+        pool.peek(activeTabId.value ?: return)?.let { if (it.canGoForward()) it.goForward() }
+    }
+
+    fun reloadOrStop() {
+        val webView = pool.peek(activeTabId.value ?: return) ?: return
+        if (webView.progress in 1..99) webView.stopLoading() else webView.reload()
+    }
+
+    fun newTab(isPrivate: Boolean = false, url: String = ""): TabState {
+        val tab = tabManager.createTab(isPrivate = isPrivate, url = url)
+        if (url.isNotBlank()) pendingNavigations[tab.id] = url
+        return tab
+    }
+
+    fun selectTab(id: String) {
+        tabManager.selectTab(id)
+        syncBookmarkState()
+    }
+
+    fun closeTab(id: String) {
+        pool.destroy(id)
+        defaultUserAgents.remove(id)
+        tabManager.closeTab(id)
+        syncBookmarkState()
+    }
+
+    fun toggleDesktopMode(tabId: String) {
+        val tab = tabs.value.firstOrNull { it.id == tabId } ?: return
+        val nowDesktop = !tab.desktopMode
+        tabManager.updateTab(tabId) { it.copy(desktopMode = nowDesktop) }
+        pool.peek(tabId)?.let { webView ->
+            WebViewConfigurator.applyDesktopMode(webView, nowDesktop, defaultUserAgents[tabId])
+            webView.reload()
+        }
+    }
+
+    // -- Bookmarks ------------------------------------------------------------
+
+    private fun syncBookmarkState() {
+        val url = activeTab?.url.orEmpty()
+        if (url.isBlank()) {
+            _isCurrentBookmarked.value = false
+            return
+        }
+        viewModelScope.launch {
+            _isCurrentBookmarked.value = deps.bookmarkRepository.isBookmarked(url)
+        }
+    }
+
+    fun toggleBookmark() {
+        val tab = activeTab ?: return
+        if (tab.url.isBlank()) return
+        viewModelScope.launch {
+            if (deps.bookmarkRepository.isBookmarked(tab.url)) {
+                deps.bookmarkRepository.deleteByUrl(tab.url)
+                showMessage("Bookmark removed")
+            } else {
+                deps.bookmarkRepository.upsert(
+                    Bookmark(
+                        url = tab.url,
+                        title = tab.title.ifBlank { tab.url },
+                        createdAtEpochMs = System.currentTimeMillis(),
+                        lastVisitedAtEpochMs = System.currentTimeMillis(),
+                    ),
+                )
+                showMessage("Bookmarked")
+            }
+            refreshBookmarks()
+            syncBookmarkState()
+        }
+    }
+
+    fun refreshBookmarks() {
+        viewModelScope.launch { _bookmarks.value = deps.bookmarkRepository.all() }
+    }
+
+    fun openBookmark(bookmark: Bookmark) {
+        loadUrlInTab(activeTab?.id ?: newTab().id, bookmark.url)
+    }
+
+    fun deleteBookmark(bookmark: Bookmark) {
+        viewModelScope.launch {
+            deps.bookmarkRepository.delete(bookmark.id)
+            refreshBookmarks()
+            syncBookmarkState()
+        }
+    }
+
+    // -- History ---------------------------------------------------------------
+
+    fun refreshHistory(query: String = "") {
+        viewModelScope.launch {
+            _historyEntries.value = if (query.isB
+
+    fun deleteHistoryEntry(entry: HistoryEntry) {
+        viewModelScope.launch {
+            deps.historyRepository.delete(entry.id)
+            refreshHistory()
+        }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch {
+            deps.historyRepository.clearAll()
+            refreshHistory()
+            showMessage("History cleared")
+        }
+    }
+
+    // -- Downloads --------------------------------------------------------------
+
+    fun onDownloadRequested(
+        url: String,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?,
+        contentLength: Long,
+    ) {
+        if (settings.value.confirmDownloads) {
+            _pendingDownload.value = PendingDownload(url, userAgent, contentDisposition, mimeType, contentLength)
+        } else {
+            startDownload(PendingDownload(url, userAgent, contentDisposition, mimeType, contentLength))
+        }
+    }
+
+    fun confirmPendingDownload() {
+        val pending = _pendingDownload.value ?: return
+        _pendingDownload.value = null
+        startDownload(pending)
+    }
+
+    fun cancelPendingDownload() {
+        _pendingDownload.value = null
+    }
+
+    private fun startDownload(pending: PendingDownload) {
+        viewModelScope.launch {
+            when (val result = downloadHandler.handleDownload(
+                pending.url, pending.userAgent, pending.contentDisposition, pending.mimeType, pending.contentLength,
+            )) {
+                is DownloadHandler.Result.Started -> {
+                    showMessage("Download started")
+                    refreshDownloads()
+                }
+                is DownloadHandler.Result.Rejected -> showMessage(
+                    if (result.error == DownloadHandler.DownloadError.INVALID_URL) {
+                        "This download link can't be opened"
+                    } else {
+                        "Download couldn't start"
+                    },
+                )
+            }
+        }
+    }
+
+    fun refreshDownloads() {
+        viewModelScope.launch {
+            val updated = downloadHandler.refreshStatuses(deps.downloadRepository.all())
+            _downloads.value = updated
+        }
+    }
+
+    fun openDownload(record: DownloadRecord) {
+        val uri = record.localUri?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: run {
+            showMessage("File location unavailable")
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, record.mimeType ?: "*/*")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            deps.appContext.startActivity(intent)
+        } catch (e: Exception) {
+            showMessage("No app can open this file")
+        }
+    }
+
+    fun deleteDownload(record: DownloadRecord) {
+        viewModelScope.launch {
+            runCatching {
+                val manager = deps.appContext.getSystemService(DownloadManager::class.java)
+                if (record.managerId >= 0) manager.remove(record.managerId)
+            }
+            deps.downloadRepository.delete(record.id)
+            refreshDownloads()
+        }
+    }
+
+    // -- Privacy data ------------------------------------------------------------
+
+    fun clearBrowsingData(history: Boolean, cookiesAndCache: Boolean, downloads: Boolean) {
+        viewModelScope.launch {
+            if (history) {
+                deps.historyRepository.clearAll()
+                pool.peek(activeTabId.value ?: "")?.clearHistory()
+            }
+            if (cookiesAndCache) {
+                CookieManager.getInstance().removeAllCookies(null)
+                CookieManager.getInstance().flush()
+                // WebView cache is shared across tabs; clear via any live WebView,
+                // otherwise create-and-destroy is wasteful — skip when no tabs exist.
+                tabs.value.forEach { tab -> pool.peek(tab.id)?.clearCache(true) }
+            }
+            if (downloads) {
+                val manager = deps.appContext.getSystemService(DownloadManager::class.java)
+                deps.downloadRepository.all().forEach { record ->
+                    if (record.managerId >= 0) runCatching { manager.remove(record.managerId) }
+                }
+                deps.downloadRepository.clearAll()
+            }
+            refreshHistory()
+            refreshDownloads()
+            showMessage("Selected data cleared")
+        }
+    }
+
+    // -- Filter lists --------------------------------------------------------------
+
+    private fun refreshEngineStats() {
+        _engineStats.value = deps.filterEngine.stats()
+    }
+
+    fun refreshFilterLists() {
+        viewModelScope.launch { _filterLists.value = deps.filterListStore.lists() }
+    }
+
+    /** (Re)loads every enabled stored list into the engine. Called on start and after edits. */
+    fun reloadEnabledFilterListsIntoEngine() {
+        viewModelScope.launch {
+            if (!deps.filterEngine.isAvailable) {
+                _engineStats.value = EngineStats(0, 0, 0)
+                return@launch
+            }
+            withContext(Dispatchers.Default) {
+                deps.filterEngine.clear()
+                for ((_, text) in deps.filterListStore.enabledListTexts()) {
+                    deps.filterEngine.loadRules(text)
+                }
+            }
+            refreshEngineStats()
+        }
+    }
+
+    /** Fetches [url] (user-confirmed in UI), stores it, and reloads the engine. */
+    fun addFilterListFromUrl(title: String, url: String) {
+        viewModelScope.launch {
+            runCatching {
+                val text = withContext(Dispatchers.IO) { fetchText(url) }
+                val resolvedTitle = title.ifBlank { parseListTitle(text) ?: url }
+                val summary = summarize(text)
+                deps.filterListStore.saveList(resolvedTitle, url, text, parseSummary = summary)
+            }.onSuccess {
+                refreshFilterLists()
+                reloadEnabledFilterListsIntoEngine()
+                showMessage("Filter list added")
+            }.onFailure {
+                showMessage("Couldn't fetch that list: ${it.message?.take(120) ?: "network error"}")
+            }
+        }
+    }
+
+    fun updateFilterList(list: StoredFilterList) {
+        if (list.sourceUrl.isBlank()) {
+            showMessage("This list was imported from a file and has no update URL")
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                val text = withContext(Dispatchers.IO) { fetchText(list.sourceUrl) }
+                deps.filterListStore.saveList(
+                    title = list.title,
+                    sourceUrl = list.sourceUrl,
+                    text = text,
+                    existingId = list.id,
+                    parseSummary = summarize(text),
+                )
+            }.onSuccess {
+                refreshFilterLists()
+                reloadEnabledFilterListsIntoEngine()
+                showMessage("Filter list updated")
+            }.onFailure {
+                showMessage("Update failed: ${it.message?.take(120) ?: "network error"}")
+            }
+        }
+    }
+
+    fun importFilterListText(title: String, text: String) {
+        viewModelScope.launch {
+            runCatching {
+                deps.filterListStore.saveList(
+                    title = title.ifBlank { parseListTitle(text) ?: "Imported list" },
+                    sourceUrl = "",
+                    text = text,
+                    parseSummary = summarize(text),
+                )
+            }.onSuccess {
+                refreshFilterLists()
+                reloadEnabledFilterListsIntoEngine()
+                showMessage("Filter list imported")
+            }.onFailure { showMessage("Import failed") }
+        }
+    }
+
+    fun setFilterListEnabled(list: StoredFilterList, enabled: Boolean) {
+        viewModelScope.launch {
+            deps.filterListStore.setEnabled(list.id, enabled)
+            refreshFilterLists()
+            reloadEnabledFilterListsIntoEngine()
+        }
+    }
+
+    fun removeFilterList(list: StoredFilterList) {
+        viewModelScope.launch {
+            deps.filterListStore.remove(list.id)
+            refreshFilterLists()
+            reloadEnabledFilterListsIntoEngine()
+            showMessage("Filter list removed")
+        }
+    }
+
+    private fun summarize(text: String): String {
+        if (!deps.filterEngine.isAvailable) return "engine unavailable"
+        // Parse into a throwaway count by loading is destructive; count lines
+        // cheaply instead and let the dashboard show engine totals separately.
+        val lines = text.lineSequence().count { it.isNotBlank() }
+        return "$lines lines"
+    }
+
+    // -- Extensions ---------------------------------------------------------------
+
+    fun refreshExtensions() {
+        viewModelScope.launch { _extensions.value = deps.extensionManager.list() }
+    }
+
+    fun installExtensionFromDirectory(sourceDir: File) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { deps.extensionManager.install(sourceDir) }
+            when (result) {
+                is InstallResult.Success -> showMessage("Installed ${result.extension.manifest.name}")
+                is InstallResult.Failure -> showMessage("Install failed: ${describeInstallError(result.error)}")
+            }
+            refreshExtensions()
+        }
+    }
+
+    fun setExtensionEnabled(extension: InstalledExtension, enabled: Boolean) {
+        viewModelScope.launch {
+            deps.extensionManager.setEnabled(extension.id, enabled)
+            refreshExtensions()
+        }
+    }
+
+    fun removeExtension(extension: InstalledExtension) {
+        viewModelScope.launch {
+            deps.extensionManager.remove(extension.id)
+            refreshExtensions()
+            showMessage("Extension removed")
+        }
+    }
+
+    private fun describeInstallError(error: InstallError): String = when (error) {
+        InstallError.SourceMissing -> "selected folder not found"
+        InstallError.ManifestMissing -> "no manifest.json in folder"
+        is InstallError.BadManifest -> "invalid manifest (${error.error})"
+        InstallError.PackageTooLarge -> "package exceeds 25 MB limit"
+        is InstallError.UnsafePath -> "unsafe file path in package"
+        InstallError.BackgroundUnsupported -> "background scripts are not supported (see Extensions docs)"
+    }
+
+    // -- Settings -------------------------------------------------------------------
+
+    fun setThemeMode(mode: com.lwmade.browser.storage.ThemeMode) =
+        viewModelScope.launch { deps.settingsRepository.setThemeMode(mode) }
+
+    fun setSearchEngine(engine: com.lwmade.browser.storage.SearchEngine) =
+        viewModelScope.launch { deps.settingsRepository.setSearchEngine(engine) }
+
+    fun setBlockingEnabled(enabled: Boolean) =
+        viewModelScope.launch { deps.settingsRepository.setBlockingEnabled(enabled) }
+
+    fun setSafeBrowsingEnabled(enabled: Boolean) =
+        viewModelScope.launch { deps.settingsRepository.setSafeBrowsingEnabled(enabled) }
+
+    fun setFingerprintEnabled(enabled: Boolean) =
+        viewModelScope.launch { deps.settingsRepository.setFingerprintProtectionEnabled(enabled) }
+
+    fun setThirdPartyCookiesBlocked(blocked: Boolean) =
+        viewModelScope.launch { deps.settingsRepository.setThirdPartyCookiesBlocked(blocked) }
+
+    fun setJavaScriptEnabled(enabled: Boolean) =
+        viewModelScope.launch { deps.settingsRepository.setJavaScriptEnabled(enabled) }
+
+    fun setDesktopModeByDefault(enabled: Boolean) =
+        viewModelScope.launch { deps.settingsRepository.setDesktopModeByDefault(enabled) }
+
+    fun setRestoreTabsOnStartup(enabled: Boolean) =
+        viewModelScope.launch { deps.settingsRepository.setRestoreTabsOnStartup(enabled) }
+
+    fun setConfirmDownloads(confirm: Boolean) =
+        viewModelScope.launch { deps.settingsRepository.setConfirmDownloads(confirm) }
+
+    // -- Misc -------------------------------------------------------------------------
+
+    fun showMessage(text: String) {
+        _message.update { text }
+    }
+
+    fun clearMessage() {
+        _message.value = null
+    }
+
+    fun pauseWebViews() {
+        pool.pauseAll()
+    }
+
+    fun resumeWebViews() {
+        pool.resumeAll()
+    }
+
+    override fun onCleared() {
+        pool.destroyAll()
+    }
+
+    companion object {
+        /** Downloads a filter list over HTTPS with a hard size cap. Runs on IO. */
+        internal fun fetchText(url: String): String {
+            val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                instanceFollowRedirects = true
+                setRequestProperty("Accept", "text/plain")
+                setRequestProperty("User-Agent", "LWMadeBrowser/0.1 (filter-list fetch)")
+            }
+            try {
+                val code = connection.responseCode
+                require(code in 200..299) { "HTTP $code" }
+                val bytes = connection.inputStream.use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    val out = java.io.ByteArrayOutputStream()
+                    var total = 0
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        require(total <= MAX_LIST_BYTES) { "list exceeds 12 MB cap" }
+                        out.write(buffer, 0, read)
+                    }
+                    out.toByteArray()
+                }
+                return bytes.toString(Charsets.UTF_8)
+            } finally {
+                connection.disconnect()
+            }
+        }
+
+        internal fun parseListTitle(text: String): String? {
+            for (line in text.lineSequence()) {
+                val trimmed = line.trim()
+                if (trimmed.startsWith("! Title:")) {
+                    return trimmed.removePrefix("! Title:").trim().ifBlank { null }
+                }
+                if (trimmed.isNotEmpty() && !trimmed.startsWith('!') && !trimmed.startsWith('[')) break
+            }
+            return null
+        }
+
+        private const val MAX_LIST_BYTES = 12 * 1024 * 1024
+    }
+}
+med.startsWith('!') && !trimmed.startsWith('[')) break
+            }
+            return null
+        }
+
+        private const val MAX_LIST_BYTES = 12 * 1024 * 1024
+    }
+}
