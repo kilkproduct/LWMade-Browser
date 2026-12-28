@@ -3,7 +3,7 @@
 ## LWMade Browser
 
 A **lightweight Android Browser** that is designed for privacy and low resource usage.
-<p></p>
+<p>
 
 ## Overview
 
