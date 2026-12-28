@@ -16,8 +16,10 @@ import org.junit.Test
 class UboRuntimeInstrumentedTest {
 
     private fun newRuntime(): ExtensionRuntime {
+        // Use the app's singleton runtime: booting a second uBO instance in
+        // the same process doubles renderer memory and makes boot flaky.
         val app = ApplicationProvider.getApplicationContext<LwmadeApplication>()
-        return ExtensionRuntime(app.applicationContext, app.graph.extensionManager)
+        return app.graph.extensionRuntime
     }
 
     @Test

@@ -222,6 +222,7 @@ class ExtensionRuntime(
             installed = ext
             extDir = dir
             jsonStorage = ExtensionJsonStorage(dir)
+            seedBootHiddenSettings(jsonStorage!!)
             manifestJson = runCatching { JSONObject(File(dir, "manifest.json").readText()) }.getOrNull()
             messagesJson = runCatching {
                 JSONObject(File(dir, "_locales/en/messages.json").readText())
@@ -230,6 +231,22 @@ class ExtensionRuntime(
             if (ext.enabled) {
                 mainHandler.post { startBackground() }
             }
+    }
+
+    /**
+     * One-time host tuning: uBO's default 30s asset-fetch timeout can abort
+     * local list loads when the renderer main thread is busy compiling other
+     * lists on slow hardware. Seed 120s unless the user set their own.
+     */
+    private fun seedBootHiddenSettings(store: ExtensionJsonStorage) {
+        runCatching {
+            val current = store.get("hiddenSettings").optJSONObject("hiddenSettings")
+                ?: JSONObject()
+            if (!current.has("assetFetchTimeout")) {
+                current.put("assetFetchTimeout", 120)
+                store.setAll(JSONObject().put("hiddenSettings", current))
+            }
+        }
     }
 
     fun setEnabled(enabled: Boolean) {
@@ -847,6 +864,9 @@ class ExtensionRuntime(
         val request = runCatching { JSONObject(json) }.getOrNull() ?: return
         val kind = request.optString("kind")
         if (kind.isEmpty()) return
+        if (json.length > LARGE_BRIDGE_MESSAGE_CHARS) {
+            Log.w(LOG_TAG, "large bridge message kind=$kind chars=${json.length}")
+        }
         val payload = request.optJSONObject("payload") ?: JSONObject()
         val requestId = if (request.has("id")) request.optInt("id") else null
 
@@ -947,7 +967,7 @@ class ExtensionRuntime(
                         pendingRuntimeMessages[msgRequestId] = { value, error -> replyLater(value, error) }
                         evalOnWebView(
                             bg,
-                            "window.__lwmadeRuntimeMessage(" +
+                            "window.__lwmadeRuntimeMessage && window.__lwmadeRuntimeMessage(" +
                                 JSONObject.quote(messageToJson(message)) + "," +
                                 JSONObject.quote(sender.toString()) + "," + msgRequestId + ")",
                         )
@@ -969,7 +989,7 @@ class ExtensionRuntime(
                     val sender = senderForTabKey(tabKey)
                     evalOnWebView(
                         bg,
-                        "window.__lwmadePortConnect(" + JSONObject.quote(portId) + "," +
+                        "window.__lwmadePortConnect && window.__lwmadePortConnect(" + JSONObject.quote(portId) + "," +
                             JSONObject.quote(name) + "," + JSONObject.quote(sender.toString()) + ")",
                     )
                 }
@@ -986,7 +1006,7 @@ class ExtensionRuntime(
                     val sender = senderForTabKey(tabKey)
                     evalOnWebView(
                         tabWebView,
-                        "window.__lwmadePortConnect(" + JSONObject.quote(portId) + "," +
+                        "window.__lwmadePortConnect && window.__lwmadePortConnect(" + JSONObject.quote(portId) + "," +
                             JSONObject.quote(name) + "," + JSONObject.quote(sender.toString()) + ")",
                     )
                 }
@@ -998,14 +1018,14 @@ class ExtensionRuntime(
                         val tabWebView = tabWebViewProvider?.invoke(pair.contentTabKey) ?: return
                         evalOnWebView(
                             tabWebView,
-                            "window.__lwmadePortMessage(" + JSONObject.quote(portId) + "," +
+                            "window.__lwmadePortMessage && window.__lwmadePortMessage(" + JSONObject.quote(portId) + "," +
                                 JSONObject.quote(message) + ")",
                         )
                     } else {
                         val bg = bgWebView ?: return
                         evalOnWebView(
                             bg,
-                            "window.__lwmadePortMessage(" + JSONObject.quote(portId) + "," +
+                            "window.__lwmadePortMessage && window.__lwmadePortMessage(" + JSONObject.quote(portId) + "," +
                                 JSONObject.quote(message) + ")",
                         )
                     }
@@ -1016,11 +1036,11 @@ class ExtensionRuntime(
                     if (bridge.context == BridgeContext.BACKGROUND) {
                         val tabWebView = tabWebViewProvider?.invoke(pair.contentTabKey)
                         if (tabWebView != null) {
-                            evalOnWebView(tabWebView, "window.__lwmadePortDisconnect(" + JSONObject.quote(portId) + ")")
+                            evalOnWebView(tabWebView, "window.__lwmadePortDisconnect && window.__lwmadePortDisconnect(" + JSONObject.quote(portId) + ")")
                         }
                     } else {
                         bgWebView?.let { bg ->
-                            evalOnWebView(bg, "window.__lwmadePortDisconnect(" + JSONObject.quote(portId) + ")")
+                            evalOnWebView(bg, "window.__lwmadePortDisconnect && window.__lwmadePortDisconnect(" + JSONObject.quote(portId) + ")")
                         }
                     }
                 }
@@ -1201,7 +1221,11 @@ class ExtensionRuntime(
             envelope.put("ok", false)
             envelope.put("error", error)
         }
-        val script = "window.__lwmadeReceive(" + id + "," + JSONObject.quote(envelope.toString()) + ")"
+        val envelopeText = envelope.toString()
+        if (envelopeText.length > LARGE_BRIDGE_MESSAGE_CHARS) {
+            Log.w(LOG_TAG, "large bridge reply id=$id chars=${envelopeText.length}")
+        }
+        val script = "window.__lwmadeReceive && window.__lwmadeReceive(" + id + "," + JSONObject.quote(envelopeText) + ")"
         evalOnWebView(bridge.webView, script)
     }
 
@@ -1265,7 +1289,7 @@ class ExtensionRuntime(
         pendingTabMessages[requestId] = { value, error -> reply(value, error) }
         evalOnWebView(
             tabWebView,
-            "window.__lwmadeTabMessage(" + JSONObject.quote(message) + "," +
+            "window.__lwmadeTabMessage && window.__lwmadeTabMessage(" + JSONObject.quote(message) + "," +
                 JSONObject.quote(sender.toString()) + "," + requestId + ")",
         )
         scope.launch {
@@ -1564,6 +1588,7 @@ class ExtensionRuntime(
         const val BRIDGE_NAME = "__lwmadeHost"
         const val WINDOW_ID = 1
         private const val LOG_TAG = "LwmadeUbo"
+        private const val LARGE_BRIDGE_MESSAGE_CHARS = 2_000_000
 
         private const val SHIM_BACKGROUND_ASSET = "ubo-shim/background.js"
         private const val SHIM_CONTENT_ASSET = "ubo-shim/content.js"
