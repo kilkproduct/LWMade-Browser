@@ -384,7 +384,7 @@ mod tests {
 
     #[test]
     fn star_at_edges() {
-        assert!(m("*advertising*", "https://news.site/a/abvertising-b"));
+        assert!(m("*advertising*", "https://news.site/a/advertising-b"));
         assert!(m("ads^", "https://x.com/ads"));
         assert!(m("ads^", "https://x.com/ads/"));
         assert!(m("*", "https://anything.example/"));
