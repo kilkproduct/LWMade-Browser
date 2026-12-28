@@ -332,6 +332,11 @@ function storageArea(area) {
             if (dropped.length !== 0) {
                 console.warn('[lwmade] storage.set not persisting oversized values: ' + dropped.join(', '));
             }
+            if (Object.prototype.hasOwnProperty.call(items, 'availableFilterLists')) {
+                // uBO persists this from loadFilterLists onDone, after
+                // freeze() — a second engine-ready signal.
+                window.__lwmadeEngineReady = true;
+            }
             bridgeCall(area + '.set', { items: kept }, cb ? function (value) { cb(value); } : null);
         },
         remove: apiMethod(area + '.remove', function (args) { return { keys: args[0] }; }),
@@ -407,6 +412,11 @@ function wrEvent(eventName) {
             if (typeof fn !== 'function') { return; }
             wrListeners[eventName].push({ fn: fn, filters: filters || null });
             console.warn('[lwmade] wr listen ' + eventName + ' count=' + wrListeners[eventName].length);
+            if (eventName === 'onHeadersReceived') {
+                // webRequest.start() registers this only after the
+                // filtering engines are frozen and ready.
+                window.__lwmadeEngineReady = true;
+            }
         },
         removeListener: function (fn) {
             var list = wrListeners[eventName];
@@ -431,6 +441,15 @@ window.__lwmadeWebRequest = function (detailsJson) {
     try { details = JSON.parse(detailsJson); } catch (e) { return '{"ready":false,"cancel":false}'; }
     var list = wrListeners.onBeforeRequest;
     if (list.length === 0) { return '{"ready":false,"cancel":false}'; }
+    if (window.__lwmadeEngineReady !== true) {
+        // Engine not frozen yet. Answering now would let uBO cache
+        // pre-ready allow verdicts in its per-tab result cache (keyed
+        // by doc-host/type/url with no global invalidation on reload),
+        // poisoning every later verdict for that key. Report
+        // not-ready instead; the host suspend mirror holds
+        // subresources until readiness flips.
+        return '{"ready":false,"cancel":false}';
+    }
     var cancel = false;
     var results = [];
     for (var i = 0; i < list.length; i++) {

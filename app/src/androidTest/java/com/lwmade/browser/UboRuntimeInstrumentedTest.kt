@@ -99,8 +99,27 @@ class UboRuntimeInstrumentedTest {
                 method = "GET",
                 tabKey = tabKey,
             )
+            // Cache-poison discriminators (diagnostics only): a
+            // cache-busting query and a different document host both
+            // miss uBO's per-tab result cache for the canonical key.
+            val cacheBustProbe = runtime.shouldBlock(
+                url = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?cb=1",
+                initiatorUrl = "https://example.com/?cb=1",
+                type = ResourceType.SCRIPT,
+                isMainFrame = false,
+                method = "GET",
+                tabKey = tabKey,
+            )
+            val altDocProbe = runtime.shouldBlock(
+                url = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+                initiatorUrl = "https://example.org/",
+                type = ResourceType.SCRIPT,
+                isMainFrame = false,
+                method = "GET",
+                tabKey = tabKey,
+            )
             assertTrue(
-                "uBO per-tab verdict path never answered (${runtime.debugStatus} mainFrameProbe=$mainFrameProbe)",
+                "uBO per-tab verdict path never answered (${runtime.debugStatus} mainFrameProbe=$mainFrameProbe cacheBust=$cacheBustProbe altDoc=$altDocProbe)",
                 tabPathLive,
             )
 
