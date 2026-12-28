@@ -551,7 +551,9 @@ class ExtensionRuntime(
             .put("timeStamp", System.currentTimeMillis())
 
         val latch = CountDownLatch(1)
-        @Volatile var resultCancel: Boolean? = null
+        // Written on the main thread, read after latch.await(): the latch
+        // provides the happens-before edge, no volatile needed.
+        var resultCancel: Boolean? = null
         val script = "window.__lwmadeWebRequest && window.__lwmadeWebRequest(" +
             JSONObject.quote(details.toString()) + ")"
         mainHandler.post {
@@ -806,7 +808,7 @@ class ExtensionRuntime(
                     if (bg == null || !running.get()) {
                         replyLater(null, "extension host unavailable")
                     } else {
-                        pendingRuntimeMessages[msgRequestId] = { value, error -> reply(value, error) }
+                        pendingRuntimeMessages[msgRequestId] = { value, error -> replyLater(value, error) }
                         evalOnWebView(
                             bg,
                             "window.__lwmadeRuntimeMessage(" +
