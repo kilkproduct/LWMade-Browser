@@ -2,7 +2,7 @@
   
 ## LWMade Browser
 
-A lightweight Android Browser that is designed for privacy and daily use.
+A **lightweight Android Browser** that is designed for privacy and daily use.
 <p></p>
 
 A Rust library in `rust-core/` handles ad and tracker blocking. It parses EasyList-style filter lists that you add yourself, and Kotlin calls it over JNI when a page requests resources. Bookmarks, history and download records live in SQLite on the device, settings live in DataStore, and downloads go through Android's DownloadManager.
