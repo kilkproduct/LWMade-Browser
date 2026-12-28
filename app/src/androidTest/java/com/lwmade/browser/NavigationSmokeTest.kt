@@ -2,9 +2,8 @@ package com.lwmade.browser
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodes
+import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
@@ -41,12 +40,12 @@ class NavigationSmokeTest {
 
     private fun submitOmniboxText(text: String) {
         composeRule.onNodeWithText("Search or enter address").assertIsDisplayed()
-        composeRule.onAllNodes(hasSetTextAction()).onFirst().performTextInput(text)
-        composeRule.onAllNodes(hasSetTextAction()).onFirst().performImeAction()
+        composeRule.onNode(hasSetTextAction()).performTextInput(text)
+        composeRule.onNode(hasSetTextAction()).performImeAction()
     }
 
     private fun textDisplayed(substring: String): Boolean = try {
-        composeRule.onAllNodes(hasText(substring, substring = true)).onFirst().assertIsDisplayed()
+        composeRule.onNodeWithText(substring, substring = true).assertIsDisplayed()
         true
     } catch (e: AssertionError) {
         false
