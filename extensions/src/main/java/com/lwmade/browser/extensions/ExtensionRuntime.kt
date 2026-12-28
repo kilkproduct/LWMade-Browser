@@ -678,7 +678,7 @@ class ExtensionRuntime(
         if (verdict) verdictCache[cacheKey] = true
         Log.d(
             LOG_TAG,
-            "verdict eval completed=$completed cancel=$resultCancel bgReady=$bgReady",
+            "verdict eval completed=$completed cancel=$resultCancel tabId=$tabId type=$typeName bgReady=$bgReady",
         )
         return verdict
     }

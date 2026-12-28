@@ -56,8 +56,10 @@ object FingerprintShield {
 (function () {
   'use strict';
   try {
+    window.__lwmadeFpStage = 'enter';
     if (window.__lwmadeFpInstalled) { return; }
     window.__lwmadeFpInstalled = true;
+    window.__lwmadeFpStage = 'installed';
 
     var origin = '';
     try { origin = window.location.origin || window.location.href || ''; } catch (e) {}
@@ -170,6 +172,7 @@ object FingerprintShield {
     if (window.WebGL2RenderingContext) { patchReadPixels(WebGL2RenderingContext.prototype); }
 
     } catch (e) { window.__lwmadeFpErrWebgl = String(e && e.message || e); }
+    window.__lwmadeFpStage = 'postWebgl';
     // ---- WebRTC private-address filtering ----------------------------------
     function isPrivateIpv4(ip) {
       var p = ip.split('.');
@@ -233,8 +236,10 @@ object FingerprintShield {
       return true;
     }
 
-    function installRtcShield() {
+    var installRtcShield = function () {
+      window.__lwmadeFpStage = 'fnEntry';
       if (window.__lwmadeFpRtcPatched) { return; }
+      window.__lwmadeFpStage = 'postGuard';
       try {
         window.__lwmadeFpRtcSeen = typeof window.RTCPeerConnection;
     var OrigPC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
@@ -467,11 +472,11 @@ object FingerprintShield {
       window.__lwmadeFpRtcPatched = replaced || protoPatched;
     }
       } catch (e) { window.__lwmadeFpErrRtc = String(e && e.message || e); }
-    }
+    };
     installRtcShield();
     try { if (!window.__lwmadeFpRtcPatched && window.addEventListener) { window.addEventListener('load', installRtcShield); } } catch (e) {}
 
-  } catch (e) { /* never break the page for a privacy patch */ }
+  } catch (e) { try { window.__lwmadeFpErrOuter = String(e && e.message || e); } catch (e2) {} /* never break the page for a privacy patch */ }
 })();
 """
 }

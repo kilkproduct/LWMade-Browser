@@ -359,6 +359,7 @@ function wrEvent(eventName) {
         addListener: function (fn, filters) {
             if (typeof fn !== 'function') { return; }
             wrListeners[eventName].push({ fn: fn, filters: filters || null });
+            console.warn('[lwmade] wr listen ' + eventName + ' count=' + wrListeners[eventName].length);
         },
         removeListener: function (fn) {
             var list = wrListeners[eventName];
@@ -385,6 +386,11 @@ window.__lwmadeWebRequest = function (detailsJson) {
         var result;
         try { result = list[i].fn(details); } catch (e) { console.error(e); result = undefined; }
         if (result && result.cancel === true) { cancel = true; break; }
+    }
+    if (typeof window.__lwmadeVerdictLogCount !== 'number') { window.__lwmadeVerdictLogCount = 0; }
+    if (window.__lwmadeVerdictLogCount < 8 || cancel) {
+        window.__lwmadeVerdictLogCount++;
+        console.warn('[lwmade] verdict tabId=' + details.tabId + ' type=' + details.type + ' listeners=' + list.length + ' cancel=' + cancel);
     }
     return JSON.stringify({ ready: true, cancel: cancel });
 };
