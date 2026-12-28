@@ -272,7 +272,7 @@ var ResourceType = {
     OTHER: 'other'
 };
 
-var wrListeners = { onBeforeRequest: [], onHeadersReceived: [], onCompleted: [], onErrorOccurred: [], onBeforeRedirect: [], onAuthRequired: [] };
+var wrListeners = { onBeforeRequest: [], onHeadersReceived: [], onCompleted: [], onErrorOccurred: [], onBeforeRedirect: [], onAuthRequired: [], onResponseStarted: [] };
 
 function matchPattern(pattern, url) {
     if (pattern === '<all_urls>') { return url.indexOf('http://') === 0 || url.indexOf('https://') === 0; }
@@ -371,6 +371,10 @@ var webRequest = {
     onErrorOccurred: wrEvent('onErrorOccurred'),
     onBeforeRedirect: wrEvent('onBeforeRedirect'),
     onAuthRequired: wrEvent('onAuthRequired'),
+    // Host never fires this (no response-started hook in the browser layer);
+    // it exists so uBO's listener registration succeeds. Scriptlet
+    // injection at response-start is therefore inert in this host.
+    onResponseStarted: wrEvent('onResponseStarted'),
     // Deliberately absent: filterResponseData. uBO feature-detects it
     // (canFilterResponseData) and disables response-body filtering when it
     // is missing; pretending to support it would silently break pages.
