@@ -15,8 +15,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.documentfile.provider.DocumentFile
 import com.lwmade.browser.extensions.ApiSupport
 import com.lwmade.browser.extensions.ExtensionCapabilities
+import com.lwmade.browser.extensions.ExtensionManager
 import com.lwmade.browser.extensions.InstalledExtension
 import com.lwmade.browser.ui.viewmodel.BrowserViewModel
 import kotlinx.coroutines.Dispatchers
@@ -67,17 +70,21 @@ fun ExtensionsScreen(
     val installLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
+                var importDir: File? = null
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
-                        val importDir = File(context.cacheDir, "extension-import-${System.currentTimeMillis()}")
-                        importDir.mkdirs()
-                        copyDocumentTree(context, uri, importDir)
-                        importDir
+                        val dir = File(context.cacheDir, "extension-import-${System.currentTimeMillis()}")
+                        importDir = dir
+                        dir.mkdirs()
+                        copyDocumentTree(context, uri, dir)
+                        dir
                     }
                 }
                 result.onSuccess { dir ->
                     viewModel.installExtensionFromDirectory(dir)
                 }.onFailure {
+                    // Remove the partial copy; a failed import leaves nothing behind.
+                    importDir?.deleteRecursively()
                     viewModel.showMessage("Couldn't read that folder: ${it.message}")
                 }
             }
@@ -103,6 +110,7 @@ fun ExtensionsScreen(
 
             Button(
                 onClick = { installLauncher.launch(null) },
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
@@ -125,7 +133,13 @@ fun ExtensionsScreen(
                 )
             } else {
                 extensions.forEach { extension ->
-                    Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
+                    ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -171,7 +185,7 @@ fun ExtensionsScreen(
                             }
                             extension.manifest.defaultPopup?.let { popup ->
                                 Text(
-                                    "Popup: $popup (PARTIAL — rendered when the UI host is present)",
+                                    "Popup: $popup (PARTIAL: rendered when the UI host is present)",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 4.dp),
@@ -182,12 +196,7 @@ fun ExtensionsScreen(
                 }
             }
 
-            Text(
-                "Capability matrix",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp),
-            )
+            SectionHeader("Capability matrix")
             ExtensionCapabilities.matrix.forEach { capability ->
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
@@ -201,19 +210,19 @@ fun ExtensionsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    StatusChip(
-                        text = when (capability.support) {
-                            ApiSupport.SUPPORTED -> "Supported"
-                            ApiSupport.PARTIAL -> "Partial"
-                            ApiSupport.UNSUPPORTED -> "Unsupported"
-                        },
-                    )
+                    val (label, kind) = when (capability.support) {
+                        ApiSupport.SUPPORTED -> "Supported" to StatusKind.OK
+                        ApiSupport.PARTIAL -> "Partial" to StatusKind.PARTIAL
+                        ApiSupport.UNSUPPORTED -> "Unsupported" to StatusKind.UNSUPPORTED
+                    }
+                    StatusChip(text = label, kind = kind)
                 }
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
             }
 
             TextButton(onClick = onOpenPrivacy, modifier = Modifier.padding(16.dp)) {
-                Text("Extension data and privacy notes are covered in the developer docs (docs/EXTENSIONS.md).")
+                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
+                Text("Privacy dashboard")
             }
         }
     }
@@ -236,10 +245,16 @@ fun ExtensionsScreen(
     }
 }
 
-/** Recursively copies a SAF tree into [destDir] (plain files; symlinks cannot exist in SAF). */
+/**
+ * Recursively copies a SAF tree into [destDir] (plain files; symlinks cannot
+ * exist in SAF). Aborts as soon as the running total passes the installer's
+ * package ceiling, so a huge picked folder cannot fill the cache before
+ * validation ever runs.
+ */
 private fun copyDocumentTree(context: Context, treeUri: Uri, destDir: File): Int {
     val root = DocumentFile.fromTreeUri(context, treeUri) ?: error("unreadable folder")
     var count = 0
+    var totalBytes = 0L
     fun walk(node: DocumentFile, dir: File) {
         dir.mkdirs()
         node.listFiles().forEach { child ->
@@ -249,7 +264,18 @@ private fun copyDocumentTree(context: Context, treeUri: Uri, destDir: File): Int
                 walk(child, File(dir, safeName))
             } else if (child.isFile) {
                 context.contentResolver.openInputStream(child.uri)?.use { input ->
-                    File(dir, safeName).outputStream().use { output -> input.copyTo(output) }
+                    File(dir, safeName).outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            totalBytes += read
+                            require(totalBytes <= ExtensionManager.MAX_PACKAGE_BYTES) {
+                                "extension package exceeds the 25 MB limit"
+                            }
+                            output.write(buffer, 0, read)
+                        }
+                    }
                     count++
                 }
             }
