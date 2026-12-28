@@ -2,14 +2,20 @@
   
 ## LWMade Browser
 
+---
+
 A **lightweight Android Browser** that is designed for privacy and low resource usage.
 <p>
+
+---
 
 ## Overview
 
 LWMade Browser is an Android browser that focuses on keeping things lightweight while retaining privacy and security.
 
 This app contains no added analytics or telemetry tracking, no accounts and no cloud sync.
+
+---
 
 ## Features
 
@@ -31,6 +37,8 @@ This app contains no added analytics or telemetry tracking, no accounts and no c
 **Ad and Tracker Blocking**
   Blocks ads and trackers using built-in privacy features.
 
+---
+
 ## Limitations
 
 **Some limits come from Android System WebView itself. [docs/WEBVIEW_LIMITATIONS.md](docs/WEBVIEW_LIMITATIONS.md)**
@@ -41,6 +49,8 @@ This app contains no added analytics or telemetry tracking, no accounts and no c
 - Fingerprint defenses cover cookies, site permissions and geolocation. Canvas, WebGL, screen size and hardware signals stay visible to websites, and the privacy dashboard marks those areas as unsupported.
 - Extensions get a subset of Manifest V2. Background pages, `chrome.webRequest` and isolated content-script worlds have no equivalent on WebView, and Manifest V3 files are refused at install time.
 - Private tabs share one WebView profile. They stay out of history, bookmarks and tab restore, while cookies and cache are cleared on request rather than isolated per tab.
+
+---
 
 ## License and credits
 
