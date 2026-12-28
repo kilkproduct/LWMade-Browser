@@ -224,7 +224,7 @@ class ExtensionRuntime(
             return "running=${running.get()} ready=$bgReady extDir=${extDir != null} " +
                 "storageListener=$storageListenerActive startedAtMs=$startedAtMs " +
                 "lastError=${lastBootError ?: "none"} $storeInfo"
-        }"
+        }
 
     // =========================================================================
     // Lifecycle
