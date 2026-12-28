@@ -23,6 +23,13 @@ data class StoredFilterList(
     val lastParseSummary: String = "",
 )
 
+data class EnabledListText(
+    val id: String,
+    val title: String,
+    val sourceUrl: String,
+    val text: String,
+)
+
 /**
  * File-backed store for filter lists (`files/filter-lists/`).
  *
@@ -75,6 +82,20 @@ class FilterListStore(context: Context) {
         withContext(Dispatchers.IO) {
             File(dir, "${sanitizeId(id)}.txt").delete()
             writeMetadata(readMetadata().filter { it.id != id })
+        }
+    }
+
+    /**
+     * Enabled lists with their metadata, ready for the Rust engine. The
+     * metadata (title/URL) lets the caller classify each list (ads vs
+     * trackers vs other) before loading; see `ListClassifier`.
+     */
+    suspend fun enabledListsWithText(): List<EnabledListText> = withContext(Dispatchers.IO) {
+        readMetadata().filter { it.enabled }.mapNotNull { meta ->
+            val text = File(dir, "${sanitizeId(meta.id)}.txt").takeIf { it.exists() }?.readText()
+            text?.let {
+                EnabledListText(id = meta.id, title = meta.title, sourceUrl = meta.sourceUrl, text = it)
+            }
         }
     }
 
