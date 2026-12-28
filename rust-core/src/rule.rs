@@ -86,12 +86,37 @@ pub struct RuleOptions {
     pub match_case: bool,
 }
 
+/// Which kind of list a rule came from. Drives the ads/trackers split in
+/// the privacy dashboard: rules from a dedicated ads list count as ads,
+/// rules from a dedicated privacy list count as trackers, and everything
+/// else (mixed or user-added lists) is "other" and is never guessed into
+/// either bucket. The integer codes are the JNI contract with Kotlin
+/// (`ListCategory`); keep both sides in sync.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleCategory {
+    Ads = 0,
+    Trackers = 1,
+    Other = 2,
+}
+
+impl RuleCategory {
+    pub fn from_code(code: i32) -> Self {
+        match code {
+            0 => Self::Ads,
+            1 => Self::Trackers,
+            _ => Self::Other,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct NetworkRule {
     /// Pattern as written (without `@@` and without `$options`).
     pub pattern: String,
     pub is_exception: bool,
     pub options: RuleOptions,
+    /// Category of the list this rule was loaded from (stamped by the engine).
+    pub category: RuleCategory,
     /// Compiled form for regex rules (`/.../` patterns); `None` for glob patterns.
     regex: Option<Regex>,
 }
@@ -115,7 +140,7 @@ impl NetworkRule {
         } else {
             None
         };
-        Some(Self { pattern, is_exception, options, regex })
+        Some(Self { pattern, is_exception, options, category: RuleCategory::Other, regex })
     }
 
     /// Whether this rule applies to a request with the given parameters.

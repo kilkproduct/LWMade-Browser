@@ -55,6 +55,47 @@ class RustFilterEngineInstrumentedTest {
     }
 
     /**
+     * Ads/trackers/other split must come from actual engine activity:
+     * rules loaded under a category count there, unclassified rules count
+     * as other, and nothing is guessed into ads/trackers.
+     */
+    @Test
+    fun classifiedStats_countAdsTrackersAndOtherSeparately() {
+        val engine = RustFilterEngine()
+        try {
+            if (!engine.isAvailable) return // covered by engineBlocksWhenNativeLibraryPresent
+            engine.loadRules("||ads.example.com^\n", ListCategory.ADS)
+            engine.loadRules("||tracker.example.net^\n", ListCategory.TRACKERS)
+            engine.loadRules("||misc.example.org^\n") // unclassified -> other
+            assertEquals(
+                Decision.BLOCK,
+                engine.check("https://ads.example.com/banner.js", "https://news.example/", ResourceType.SCRIPT),
+            )
+            assertEquals(
+                Decision.BLOCK,
+                engine.check("https://tracker.example.net/pixel.gif", "https://news.example/", ResourceType.IMAGE),
+            )
+            assertEquals(
+                Decision.BLOCK,
+                engine.check("https://misc.example.org/x.js", "https://news.example/", ResourceType.SCRIPT),
+            )
+            assertEquals(
+                Decision.ALLOW,
+                engine.check("https://clean.example.org/app.js", "https://news.example/", ResourceType.SCRIPT),
+            )
+            val snapshot = engine.stats()
+            assertEquals(4L, snapshot.checked)
+            assertEquals(3L, snapshot.blocked)
+            assertEquals(1L, snapshot.blockedAds)
+            assertEquals(1L, snapshot.blockedTrackers)
+            assertEquals(1L, snapshot.blockedOther)
+            assertEquals(0L, snapshot.exceptions)
+        } finally {
+            engine.close()
+        }
+    }
+
+    /**
      * Adversarial inputs through the real JNI boundary: malformed, unicode,
      * overlong and option-heavy cases must never crash the process. A Rust
      * panic is contained by the bridge (returns ALLOW); a native fault here

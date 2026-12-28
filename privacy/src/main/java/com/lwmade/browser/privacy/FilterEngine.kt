@@ -26,10 +26,26 @@ data class LoadStats(
     val invalidLines: Int,
 )
 
+/**
+ * Category of a filter list, used to attribute blocked requests honestly:
+ * dedicated ads lists count as [ADS], dedicated privacy/tracker lists as
+ * [TRACKERS], and everything else (mixed or user-added lists) as [OTHER]
+ * rather than guessing. Codes mirror `RuleCategory` in rust-core.
+ */
+enum class ListCategory(val code: Int) {
+    ADS(0),
+    TRACKERS(1),
+    OTHER(2),
+}
+
 data class EngineStats(
     val checked: Long,
+    /** Total blocked requests; always blockedAds + blockedTrackers + blockedOther. */
     val blocked: Long,
     val exceptions: Long,
+    val blockedAds: Long = 0,
+    val blockedTrackers: Long = 0,
+    val blockedOther: Long = 0,
 )
 
 /**
@@ -47,8 +63,11 @@ interface FilterEngine {
     /** False when the native library could not be loaded (blocking unavailable). */
     val isAvailable: Boolean
 
-    /** Parses [text] (EasyList syntax) and adds its rules to the engine. */
-    fun loadRules(text: String): LoadStats
+    /**
+     * Parses [text] (EasyList syntax) and adds its rules to the engine,
+     * stamping them with [category] for ads/trackers/other statistics.
+     */
+    fun loadRules(text: String, category: ListCategory = ListCategory.OTHER): LoadStats
 
     fun check(url: String, sourceUrl: String, requestType: ResourceType): Decision
 

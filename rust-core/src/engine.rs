@@ -21,7 +21,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::parser::{parse_filter_list, ParseStats};
-use crate::rule::{NetworkRule, ResourceType};
+use crate::rule::{NetworkRule, ResourceType, RuleCategory};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
@@ -34,7 +34,11 @@ pub enum Decision {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EngineStats {
     pub checked: u64,
+    /// Total blocked: always the sum of the three category counters below.
     pub blocked: u64,
+    pub blocked_ads: u64,
+    pub blocked_trackers: u64,
+    pub blocked_other: u64,
     pub exceptions: u64,
     pub blocking_rules: usize,
     pub exception_rules: usize,
@@ -47,6 +51,9 @@ pub struct FilterEngine {
     raw_lists: Vec<String>,
     checked: AtomicU64,
     blocked: AtomicU64,
+    blocked_ads: AtomicU64,
+    blocked_trackers: AtomicU64,
+    blocked_other: AtomicU64,
     exceptions: AtomicU64,
     cosmetic_seen: AtomicU64,
     unsupported_seen: AtomicU64,
@@ -65,15 +72,29 @@ impl FilterEngine {
             raw_lists: Vec::new(),
             checked: AtomicU64::new(0),
             blocked: AtomicU64::new(0),
+            blocked_ads: AtomicU64::new(0),
+            blocked_trackers: AtomicU64::new(0),
+            blocked_other: AtomicU64::new(0),
             exceptions: AtomicU64::new(0),
             cosmetic_seen: AtomicU64::new(0),
             unsupported_seen: AtomicU64::new(0),
         }
     }
 
-    /// Parse and add a filter list. Returns per-list parse statistics.
+    /// Parse and add a filter list (unclassified: every rule counts as
+    /// "other"). Returns per-list parse statistics.
     pub fn load_filter_list(&mut self, text: &str) -> ParseStats {
-        let parsed = parse_filter_list(text);
+        self.load_filter_list_classified(text, RuleCategory::Other)
+    }
+
+    /// Parse and add a filter list whose rules belong to `category`.
+    /// Category is stamped onto each rule so blocked requests can be
+    /// attributed to ads vs trackers vs other honestly.
+    pub fn load_filter_list_classified(&mut self, text: &str, category: RuleCategory) -> ParseStats {
+        let mut parsed = parse_filter_list(text);
+        for rule in parsed.rules.iter_mut() {
+            rule.category = category;
+        }
         self.cosmetic_seen.fetch_add(parsed.stats.cosmetic_rules as u64, Ordering::Relaxed);
         self.unsupported_seen.fetch_add(parsed.stats.unsupported_rules as u64, Ordering::Relaxed);
         self.rules.extend(parsed.rules);
@@ -117,6 +138,12 @@ impl FilterEngine {
         for rule in self.rules.iter().filter(|r| !r.is_exception) {
             if rule.matches(url, source_url, request_type) {
                 self.blocked.fetch_add(1, Ordering::Relaxed);
+                let counter = match rule.category {
+                    RuleCategory::Ads => &self.blocked_ads,
+                    RuleCategory::Trackers => &self.blocked_trackers,
+                    RuleCategory::Other => &self.blocked_other,
+                };
+                counter.fetch_add(1, Ordering::Relaxed);
                 return Decision::Block;
             }
         }
@@ -127,6 +154,9 @@ impl FilterEngine {
         EngineStats {
             checked: self.checked.load(Ordering::Relaxed),
             blocked: self.blocked.load(Ordering::Relaxed),
+            blocked_ads: self.blocked_ads.load(Ordering::Relaxed),
+            blocked_trackers: self.blocked_trackers.load(Ordering::Relaxed),
+            blocked_other: self.blocked_other.load(Ordering::Relaxed),
             exceptions: self.exceptions.load(Ordering::Relaxed),
             blocking_rules: self.blocking_rule_count(),
             exception_rules: self.exception_rule_count(),
@@ -138,6 +168,9 @@ impl FilterEngine {
     pub fn reset_stats(&self) {
         self.checked.store(0, Ordering::Relaxed);
         self.blocked.store(0, Ordering::Relaxed);
+        self.blocked_ads.store(0, Ordering::Relaxed);
+        self.blocked_trackers.store(0, Ordering::Relaxed);
+        self.blocked_other.store(0, Ordering::Relaxed);
         self.exceptions.store(0, Ordering::Relaxed);
     }
 
@@ -306,6 +339,33 @@ mod tests {
         assert_eq!(s.unsupported_rules_seen, 1);
         e.reset_stats();
         assert_eq!(e.stats().blocked, 0);
+    }
+
+    #[test]
+    fn classified_blocking_is_counted_by_category() {
+        let mut e = FilterEngine::new();
+        e.load_filter_list_classified("||ads.example.com^\n", RuleCategory::Ads);
+        e.load_filter_list_classified("||tracker.example.com^\n", RuleCategory::Trackers);
+        // Unclassified load: must land in "other", never in ads/trackers.
+        e.load_filter_list("||misc.example.com^\n");
+        assert_eq!(
+            e.check("https://ads.example.com/a.js", "https://s/", ResourceType::Script),
+            Decision::Block
+        );
+        assert_eq!(
+            e.check("https://tracker.example.com/p.gif", "https://s/", ResourceType::Image),
+            Decision::Block
+        );
+        assert_eq!(
+            e.check("https://misc.example.com/x.js", "https://s/", ResourceType::Script),
+            Decision::Block
+        );
+        let s = e.stats();
+        assert_eq!(s.checked, 3);
+        assert_eq!(s.blocked, 3);
+        assert_eq!(s.blocked_ads, 1);
+        assert_eq!(s.blocked_trackers, 1);
+        assert_eq!(s.blocked_other, 1);
     }
 
     #[test]
