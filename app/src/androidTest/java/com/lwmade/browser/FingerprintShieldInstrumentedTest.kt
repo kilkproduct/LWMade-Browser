@@ -95,7 +95,7 @@ class FingerprintShieldInstrumentedTest {
                 webView,
                 """
                 (function(){
-                  window.__lmRtc = { candidates: [], done: false, error: '', offerHasPrivate: false, candidatesHasPrivate: false, localDescHasPrivate: false, wrapped: false, blockedIce: -1, sanitizedIce: -1, candidateCount: -1, sample: '', rtcSeen: '', errCanvas: '', errWebgl: '', errRtc: '', stage: '', errOuter: '', rtcType: '', installed: false, ldPatched: '' };
+                  window.__lmRtc = { candidates: [], done: false, error: '', offerHasPrivate: false, candidatesHasPrivate: false, localDescHasPrivate: false, wrapped: false, blockedIce: -1, sanitizedIce: -1, candidateCount: -1, sample: '', rtcSeen: '', errCanvas: '', errWebgl: '', errRtc: '', stage: '', errOuter: '', rtcType: '', installed: false, ldPatched: '', ldFiltered: -1 };
                   var rePriv = /(^|\s)(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+)(\s|$)/;
                   try {
                     window.__lmRtc.wrapped = !!window.__lwmadeFpRtcPatched;
@@ -126,6 +126,7 @@ class FingerprintShieldInstrumentedTest {
                           window.__lmRtc.rtcType = typeof RTCPeerConnection;
                           window.__lmRtc.installed = !!window.__lwmadeFpInstalled;
                           window.__lmRtc.ldPatched = window.__lwmadeFpLdPatched || '';
+                          window.__lmRtc.ldFiltered = window.__lwmadeFpLdFiltered || 0;
                           window.__lmRtc.candidateCount = window.__lmRtc.candidates.length;
                           window.__lmRtc.sample = (window.__lmRtc.candidates[0] || '').substring(0, 120);
                           window.__lmRtc.done = true;
@@ -159,6 +160,7 @@ class FingerprintShieldInstrumentedTest {
             var diagRtcType = ""
             var diagInstalled = false
             var diagLdPatched = ""
+            var diagLdFiltered = -1""
             var diagCandidateCount = -1
             var diagSample = ""
             val deadline = System.currentTimeMillis() + 30_000
@@ -166,7 +168,7 @@ class FingerprintShieldInstrumentedTest {
                 Thread.sleep(500)
                 val poll = evalOnMain(
                     webView,
-                    "JSON.stringify({done: window.__lmRtc.done, hasPrivate: !!window.__lmRtc.hasPrivate, offerHasPrivate: !!window.__lmRtc.offerHasPrivate, candidatesHasPrivate: !!window.__lmRtc.candidatesHasPrivate, localDescHasPrivate: !!window.__lmRtc.localDescHasPrivate, wrapped: !!window.__lmRtc.wrapped, blockedIce: window.__lmRtc.blockedIce, sanitizedIce: window.__lmRtc.sanitizedIce, rtcSeen: window.__lmRtc.rtcSeen, errCanvas: window.__lmRtc.errCanvas, errWebgl: window.__lmRtc.errWebgl, errRtc: window.__lmRtc.errRtc, stage: window.__lmRtc.stage, errOuter: window.__lmRtc.errOuter, rtcType: window.__lmRtc.rtcType, installed: window.__lmRtc.installed, ldPatched: window.__lmRtc.ldPatched, candidateCount: window.__lmRtc.candidateCount, sample: window.__lmRtc.sample, error: window.__lmRtc.error || ''})",
+                    "JSON.stringify({done: window.__lmRtc.done, hasPrivate: !!window.__lmRtc.hasPrivate, offerHasPrivate: !!window.__lmRtc.offerHasPrivate, candidatesHasPrivate: !!window.__lmRtc.candidatesHasPrivate, localDescHasPrivate: !!window.__lmRtc.localDescHasPrivate, wrapped: !!window.__lmRtc.wrapped, blockedIce: window.__lmRtc.blockedIce, sanitizedIce: window.__lmRtc.sanitizedIce, rtcSeen: window.__lmRtc.rtcSeen, errCanvas: window.__lmRtc.errCanvas, errWebgl: window.__lmRtc.errWebgl, errRtc: window.__lmRtc.errRtc, stage: window.__lmRtc.stage, errOuter: window.__lmRtc.errOuter, rtcType: window.__lmRtc.rtcType, installed: window.__lmRtc.installed, ldPatched: window.__lmRtc.ldPatched, ldFiltered: window.__lmRtc.ldFiltered, candidateCount: window.__lmRtc.candidateCount, sample: window.__lmRtc.sample, error: window.__lmRtc.error || ''})",
                 )
                 val obj = JSONObject(poll ?: "{}")
                 done = obj.optBoolean("done")
@@ -183,6 +185,7 @@ class FingerprintShieldInstrumentedTest {
                 diagRtcType = obj.optString("rtcType")
                 diagInstalled = obj.optBoolean("installed", false)
                 diagLdPatched = obj.optString("ldPatched")
+                diagLdFiltered = obj.optInt("ldFiltered", -1)
                 diagCandidateCount = obj.optInt("candidateCount", -1)
                 diagSample = obj.optString("sample")
                 if (done) {
@@ -197,7 +200,7 @@ class FingerprintShieldInstrumentedTest {
                 candidatesHasPrivate,
             )
             assertFalse(
-                "private ICE candidates must be filtered from localDescription SDP (ldPatched=$diagLdPatched wrapped=$diagWrapped sanitizedIce=$diagSanitizedIce)",
+                "private ICE candidates must be filtered from localDescription SDP (ldPatched=$diagLdPatched wrapped=$diagWrapped sanitizedIce=$diagSanitizedIce ldFiltered=$diagLdFiltered)",
                 localDescHasPrivate,
             )
             assertFalse("private ICE candidates must be filtered", hasPrivate)

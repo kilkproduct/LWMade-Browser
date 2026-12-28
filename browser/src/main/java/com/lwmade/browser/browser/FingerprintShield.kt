@@ -222,7 +222,7 @@ object FingerprintShield {
     }
     function filterSdp(sdp) {
       if (typeof sdp !== 'string') { return sdp; }
-      var lines = sdp.split('\r\n');
+      var lines = sdp.split(/\r?\n/);
       var kept = [];
       for (var i = 0; i < lines.length; i++) {
         var line = lines[i];
@@ -235,6 +235,7 @@ object FingerprintShield {
       if (!desc || typeof desc.sdp !== 'string') { return desc; }
       var filtered = filterSdp(desc.sdp);
       if (filtered === desc.sdp) { return desc; }
+      window.__lwmadeFpLdFiltered = (window.__lwmadeFpLdFiltered || 0) + 1;
       try {
         if (typeof window.RTCSessionDescription === 'function') {
           return new window.RTCSessionDescription({ type: desc.type, sdp: filtered });

@@ -53,6 +53,33 @@ window.__lwmadeReceive = function (id, resultJson) {
 /* Event objects ----------------------------------------------------------- */
 
 var pendingTabEvents = [];
+var pendingFlushRetries = 0;
+function tryDispatchWatched(name, args) {
+    var ev = eventRegistry.get(name);
+    if (!ev) { return true; }
+    var fns = ev.__listeners();
+    if (fns.length === 0) { return false; }
+    var ok = true;
+    fns.forEach(function (fn) {
+        try { fn.apply(null, args); } catch (e) { ok = false; console.error(e); }
+    });
+    return ok;
+}
+function flushPendingTabEvents() {
+    if (pendingTabEvents.length === 0) { return; }
+    var remaining = [];
+    for (var i = 0; i < pendingTabEvents.length; i++) {
+        var pendingEvent = pendingTabEvents[i];
+        if (!tryDispatchWatched(pendingEvent.name, pendingEvent.args)) {
+            remaining.push(pendingEvent);
+        }
+    }
+    pendingTabEvents = remaining;
+    if (remaining.length !== 0 && pendingFlushRetries < 240) {
+        pendingFlushRetries++;
+        setTimeout(flushPendingTabEvents, 250);
+    }
+}
 var eventRegistry = new Map();
 
 function makeEvent(name) {
@@ -63,17 +90,8 @@ function makeEvent(name) {
             if (name.indexOf('tabs.') === 0 || name.indexOf('webNavigation.') === 0) {
                 console.warn('[lwmade] listen ' + name + ' count=' + listeners.length);
                 if (pendingTabEvents.length !== 0) {
-                    var remaining = [];
-                    for (var i = 0; i < pendingTabEvents.length; i++) {
-                        var pendingEvent = pendingTabEvents[i];
-                        if (pendingEvent.name === name) {
-                            console.warn('[lwmade] replay ' + name);
-                            try { fn.apply(null, pendingEvent.args); } catch (e) { console.error(e); }
-                        } else {
-                            remaining.push(pendingEvent);
-                        }
-                    }
-                    pendingTabEvents = remaining;
+                    pendingFlushRetries = 0;
+                    flushPendingTabEvents();
                 }
             }
         },
@@ -103,12 +121,18 @@ window.__lwmadeDispatch = function (name, argsJson) {
     }
     var args;
     try { args = JSON.parse(argsJson); } catch (e) { return; }
-    if (watched && ev.__listeners().length === 0) {
-        // No listener yet (background page still loading): queue for
-        // replay on first registration instead of dropping. A dropped
-        // onCommitted leaves the tab behind-the-scene (allow-all).
-        pendingTabEvents.push({ name: name, args: args });
-        if (pendingTabEvents.length > 128) { pendingTabEvents.shift(); }
+    if (watched) {
+        // Queue tab/navigation events until they dispatch cleanly. A
+        // dropped (or mid-initialization failed) onCommitted leaves
+        // the tab behind-the-scene (allow-all) in uBO; the handlers
+        // are idempotent for replays, so retry until success instead
+        // of assuming the first attempt landed.
+        if (!tryDispatchWatched(name, args)) {
+            pendingTabEvents.push({ name: name, args: args });
+            if (pendingTabEvents.length > 128) { pendingTabEvents.shift(); }
+            pendingFlushRetries = 0;
+            setTimeout(flushPendingTabEvents, 250);
+        }
         return;
     }
     ev.__dispatch(args);
