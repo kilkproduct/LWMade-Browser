@@ -19,22 +19,22 @@ This app contains no added analytics or telemetry tracking, no accounts and no c
 ## Features
 
 **Ad and tracker blocking**
-  Add your own filter lists to block unwanted requests.
+- Add your own filter lists to block unwanted requests.
   
 **Private browsing**
-  Browse without adding visits to your browsing history.
+- Browse without adding visits to your browsing history.
 
 **Bookmarks**
-  Save and manage your favorite websites.
+- Save and manage your favorite websites.
 
 **Search Engines**
-  Choose between DuckDuckGo, Google, Bing, Brave Search, Startpage and Mojeek.
+- Choose between DuckDuckGo, Google, Bing, Brave Search, Startpage and Mojeek.
 
 **Extensions**
-  Experimental support for Manifest V2 extensions.
+- Experimental support for Manifest V2 extensions.
 
 **Ad and Tracker Blocking**
-  Blocks ads and trackers using built-in privacy features.
+- Blocks ads and trackers using built-in privacy features.
 
 ---
 
