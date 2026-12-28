@@ -231,7 +231,7 @@ class ExtensionRuntime(
             refreshEngineDiag()
             return "running=${running.get()} ready=$bgReady extDir=${extDir != null} " +
                 "storageListener=$storageListenerActive startedAtMs=$startedAtMs " +
-                "lastError=${lastBootError ?: "none"} $storeInfo engDiag=${engineDiag}
+                "lastError=${lastBootError ?: "none"} $storeInfo engDiag=${engineDiag}"
         }
 
     // =========================================================================
