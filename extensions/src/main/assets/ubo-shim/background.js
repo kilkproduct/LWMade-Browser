@@ -52,6 +52,7 @@ window.__lwmadeReceive = function (id, resultJson) {
 
 /* Event objects ----------------------------------------------------------- */
 
+var pendingTabEvents = [];
 var eventRegistry = new Map();
 
 function makeEvent(name) {
@@ -61,6 +62,19 @@ function makeEvent(name) {
             if (typeof fn === 'function' && listeners.indexOf(fn) === -1) { listeners.push(fn); }
             if (name.indexOf('tabs.') === 0 || name.indexOf('webNavigation.') === 0) {
                 console.warn('[lwmade] listen ' + name + ' count=' + listeners.length);
+                if (pendingTabEvents.length !== 0) {
+                    var remaining = [];
+                    for (var i = 0; i < pendingTabEvents.length; i++) {
+                        var pendingEvent = pendingTabEvents[i];
+                        if (pendingEvent.name === name) {
+                            console.warn('[lwmade] replay ' + name);
+                            try { fn.apply(null, pendingEvent.args); } catch (e) { console.error(e); }
+                        } else {
+                            remaining.push(pendingEvent);
+                        }
+                    }
+                    pendingTabEvents = remaining;
+                }
             }
         },
         removeListener: function (fn) {
@@ -83,11 +97,20 @@ function makeEvent(name) {
 window.__lwmadeDispatch = function (name, argsJson) {
     var ev = eventRegistry.get(name);
     if (!ev) { return; }
-    if (name.indexOf('webNavigation.') === 0 || name.indexOf('tabs.') === 0) {
+    var watched = name.indexOf('webNavigation.') === 0 || name.indexOf('tabs.') === 0;
+    if (watched) {
         console.warn('[lwmade] dispatch ' + name + ' listeners=' + ev.__listeners().length);
     }
     var args;
     try { args = JSON.parse(argsJson); } catch (e) { return; }
+    if (watched && ev.__listeners().length === 0) {
+        // No listener yet (background page still loading): queue for
+        // replay on first registration instead of dropping. A dropped
+        // onCommitted leaves the tab behind-the-scene (allow-all).
+        pendingTabEvents.push({ name: name, args: args });
+        if (pendingTabEvents.length > 128) { pendingTabEvents.shift(); }
+        return;
+    }
     ev.__dispatch(args);
 };
 

@@ -90,6 +90,10 @@ class ExtensionRuntime(
     private val bgRestartCount = AtomicInteger(0)
     @Volatile private var startedAtMs = 0L
     @Volatile private var bgReady = false
+
+    /** Bumped on every background page (re)load; tab events replay once per generation. */
+    private val bgGeneration = AtomicInteger(0)
+    private val replayedBgGeneration = AtomicInteger(-1)
     @Volatile private var installed: InstalledExtension? = null
     @Volatile private var extDir: File? = null
     @Volatile private var bgWebView: WebView? = null
@@ -708,11 +712,52 @@ class ExtensionRuntime(
                 bgReady = false
                 null
             } else {
-                if (!bgReady) Log.w(LOG_TAG, "background ready")
+                val wasReady = bgReady
                 bgReady = true
+                if (!wasReady) {
+                    Log.w(LOG_TAG, "background ready")
+                    onBackgroundReady()
+                }
                 obj.optBoolean("cancel")
             }
         }.getOrNull()
+    }
+
+    /**
+     * A freshly loaded background page has no tab state: replay
+     * onCreated + onCommitted for every known tab so uBO binds page
+     * stores exactly as it would for live browsing. Without this,
+     * events dispatched during a background reload gap (zero
+     * listeners) are lost forever and every verdict takes uBO's
+     * behind-the-scene allow path. Cached verdicts are dropped for
+     * the same reason: allows answered while unbound must not
+     * survive binding.
+     */
+    private fun onBackgroundReady() {
+        val generation = bgGeneration.get()
+        if (replayedBgGeneration.get() == generation) return
+        replayedBgGeneration.set(generation)
+        verdictCache.clear()
+        val infos = synchronized(tabsLock) { tabsByKey.values.toList() }
+        if (infos.isEmpty()) return
+        val events = ArrayList<Pair<String, JSONArray>>(infos.size * 2)
+        for (info in infos) {
+            events.add("tabs.onCreated" to JSONArray().put(tabToJson(info)))
+            events.add(
+                "webNavigation.onCommitted" to JSONArray().put(
+                    JSONObject()
+                        .put("tabId", info.intId)
+                        .put("frameId", 0)
+                        .put("parentFrameId", -1)
+                        .put("url", info.url)
+                        .put("processId", 1)
+                        .put("timeStamp", System.currentTimeMillis())
+                        .put("transitionType", "link")
+                        .put("transitionQualifiers", JSONArray()),
+                ),
+            )
+        }
+        dispatchToBackground(events)
     }
 
     /**
@@ -789,6 +834,14 @@ class ExtensionRuntime(
     // =========================================================================
 
     private inner class BackgroundClient : WebViewClient() {
+        override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+            // Fresh page (boot or runtime.reload): no listener is
+            // registered yet and bgReady must not be trusted until the
+            // readiness probe re-latches it on this generation.
+            bgGeneration.incrementAndGet()
+            bgReady = false
+        }
+
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val uri = request.url ?: return null
             if (uri.host != HOST) return null

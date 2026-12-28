@@ -274,6 +274,7 @@ object FingerprintShield {
 
       function ensureIceInterceptor(pc) {
         try {
+          installInstanceLd(pc);
           if (!pc || pc.__lwmadeFpIceGuard) { return; }
           pc.__lwmadeFpIceGuard = true;
           if (typeof origAddEventListener === 'function') {
@@ -415,17 +416,37 @@ object FingerprintShield {
         }
       } catch (e) {}
 
-      // localDescription getter filter (prototype level; gathering appends
-      // fresh candidates to the SDP a page reads back).
+      // localDescription getter filter. Blink WebIDL prototype accessors
+      // are non-configurable, so replacing the prototype getter often
+      // fails; a per-instance own accessor (installInstanceLd, called
+      // from ensureIceInterceptor on every construction/use path) is
+      // the layer that reliably shadows it. Gathering appends fresh
+      // candidates to the SDP a page reads back, so filtering must
+      // happen on read.
+      var origLdGet = null;
+      function installInstanceLd(pc) {
+        try {
+          if (!pc || !origLdGet) { return; }
+          Object.defineProperty(pc, 'localDescription', {
+            configurable: true,
+            enumerable: true,
+            get: function () { return filterSessionDescription(origLdGet.call(this)); }
+          });
+          window.__lwmadeFpLdPatched = window.__lwmadeFpLdPatched || 'inst';
+        } catch (e) {}
+      }
       try {
         var ldDesc = Object.getOwnPropertyDescriptor(RTCProto, 'localDescription');
+        if (ldDesc && typeof ldDesc.get === 'function') {
+          origLdGet = ldDesc.get;
+        }
         if (ldDesc && typeof ldDesc.get === 'function' && ldDesc.configurable) {
-          var origLdGet = ldDesc.get;
           Object.defineProperty(RTCProto, 'localDescription', {
             configurable: true,
             enumerable: ldDesc.enumerable,
             get: function () { return filterSessionDescription(origLdGet.call(this)); }
           });
+          window.__lwmadeFpLdPatched = 'proto';
           protoPatched = true;
         }
       } catch (e) {}
