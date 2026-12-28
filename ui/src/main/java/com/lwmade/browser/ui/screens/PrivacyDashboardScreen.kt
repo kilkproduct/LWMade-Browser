@@ -459,7 +459,6 @@ private fun queryDisplayName(context: android.content.Context, uri: Uri): String
     return null
 }
 
-@Composable
 /**
  * Smoothly counts toward [target]. Jumps instantly when the user has asked
  * Android to minimize animation, or when the change is huge (e.g. first
@@ -476,6 +475,7 @@ private fun animatedCount(target: Long): Long {
     return animated
 }
 
+@Composable
 private fun HeroStat(value: Long, label: String, modifier: Modifier = Modifier) {
     val displayed = animatedCount(value)
     Column(modifier = modifier) {
