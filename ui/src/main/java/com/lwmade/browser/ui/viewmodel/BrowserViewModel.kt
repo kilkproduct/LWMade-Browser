@@ -20,7 +20,9 @@ import com.lwmade.browser.browser.WebChromeClientCallbacks
 import com.lwmade.browser.browser.WebViewClientCallbacks
 import com.lwmade.browser.browser.WebViewConfigurator
 import com.lwmade.browser.browser.WebViewPool
+import com.lwmade.browser.extensions.BundledExtension
 import com.lwmade.browser.extensions.ExtensionManager
+import com.lwmade.browser.extensions.ExtensionRuntime
 import com.lwmade.browser.extensions.InstallError
 import com.lwmade.browser.extensions.InstallResult
 import com.lwmade.browser.extensions.InstalledExtension
@@ -210,8 +212,21 @@ class BrowserViewModel(
             launch {
                 tabManager.activeTabId.collect { syncBookmarkState() }
             }
+            // Mirror tab state into the bundled-extension runtime (uBO sees
+            // created/updated/removed/activated events from flow diffs).
+            launch {
+                tabManager.tabs.collect { list ->
+                    deps.extensionRuntime.syncTabs(
+                        list.map { ExtensionRuntime.TabSnap(it.id, it.url, it.title, it.loading) },
+                    )
+                }
+            }
+            launch {
+                tabManager.activeTabId.collect { deps.extensionRuntime.syncActiveTab(it) }
+            }
             poolReconfigureOnSettingsChange()
         }
+        wireExtensionRuntime()
 
         viewModelScope.launch {
             runCatching {
@@ -239,6 +254,7 @@ class BrowserViewModel(
     fun webViewFor(tabId: String): WebView {
         val newlyCreated = pool.peek(tabId) == null
         val webView = pool.getOrCreate(tabId) { clientsFor(tabId) }
+        if (newlyCreated) deps.extensionRuntime.prepareTabWebView(tabId, webView)
         if (tabId !in defaultUserAgents) {
             defaultUserAgents[tabId] = webView.settings.userAgentString
         }
@@ -256,6 +272,7 @@ class BrowserViewModel(
     private fun clientsFor(tabId: String): Pair<LwmadeWebViewClient, LwmadeWebChromeClient> {
         val viewCallbacks = object : WebViewClientCallbacks {
             override fun onPageStarted(url: String) {
+                deps.extensionRuntime.onTabPageStarted(tabId, url)
                 tabManager.updateTab(tabId) { it.copy(url = url, loading = true, progress = 0, loadError = null) }
                 pool.peek(tabId)?.let { webView ->
                     runCatching {
@@ -265,6 +282,7 @@ class BrowserViewModel(
             }
 
             override fun onPageFinished(url: String, title: String) {
+                deps.extensionRuntime.onTabPageFinished(tabId, url)
                 val webView = pool.peek(tabId)
                 tabManager.updateTab(tabId) {
                     it.copy(
@@ -301,6 +319,11 @@ class BrowserViewModel(
             override fun onBlockedRequest(url: String) {
                 tabManager.recordBlocked(tabId)
                 refreshEngineStats()
+            }
+
+            override fun onExtensionBlockedRequest(url: String) {
+                tabManager.recordBlocked(tabId)
+                recordExtensionBlock()
             }
 
             override fun onExceptionRequest(url: String) {
@@ -364,7 +387,14 @@ class BrowserViewModel(
             }
         }
 
-        return LwmadeWebViewClient(deps.filterEngine, { privacyConfig() }, viewCallbacks) to
+        return LwmadeWebViewClient(
+            deps.filterEngine,
+            { privacyConfig() },
+            viewCallbacks,
+            extensionBlocker = { url, initiatorUrl, type, isMainFrame, method ->
+                deps.extensionRuntime.shouldBlock(url, initiatorUrl, type, isMainFrame, method, tabId)
+            },
+        ) to
             LwmadeWebChromeClient(chromeCallbacks)
     }
 
@@ -848,12 +878,16 @@ class BrowserViewModel(
     fun setExtensionEnabled(extension: InstalledExtension, enabled: Boolean) {
         viewModelScope.launch {
             deps.extensionManager.setEnabled(extension.id, enabled)
+            if (extension.id == BundledExtension.ID) {
+                deps.extensionRuntime.setEnabled(enabled)
+            }
             refreshExtensions()
         }
     }
 
     fun removeExtension(extension: InstalledExtension) {
         viewModelScope.launch {
+            if (extension.id == BundledExtension.ID) deps.extensionRuntime.setEnabled(false)
             deps.extensionManager.remove(extension.id)
             refreshExtensions()
             showMessage("Extension removed")
@@ -920,8 +954,25 @@ class BrowserViewModel(
     }
 
     override fun onCleared() {
+        deps.extensionRuntime.shutdown()
         flushBlockingStats()
         pool.destroyAll()
+    }
+
+    private fun wireExtensionRuntime() {
+        val runtime = deps.extensionRuntime
+        runtime.tabWebViewProvider = { pool.peek(it) }
+        runtime.tabCreator = { url, active ->
+            val tab = newTab(isPrivate = false, url = url)
+            if (active) selectTab(tab.id)
+        }
+        runtime.tabUpdater = { tabKey, url, active ->
+            if (url != null) loadUrlInTab(tabKey, url)
+            if (active) selectTab(tabKey)
+        }
+        runtime.tabCloser = { closeTab(it) }
+        runtime.tabReloader = { pool.peek(it)?.reload() }
+        runtime.startAsync()
     }
 
     companion object {

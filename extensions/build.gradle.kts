@@ -30,6 +30,7 @@ android {
 dependencies {
     implementation(project(":privacy"))
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.webkit)
     implementation(libs.kotlinx.coroutines.android)
 
     // org.json is stubbed in local unit tests (android.jar throws), so the

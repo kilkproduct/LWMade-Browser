@@ -21,6 +21,8 @@ interface WebViewClientCallbacks {
     fun onPageFinished(url: String, title: String)
     fun onVisitedHistory(url: String, isReload: Boolean)
     fun onBlockedRequest(url: String)
+    /** The bundled extension (uBlock Origin) blocked this request. */
+    fun onExtensionBlockedRequest(url: String) {}
     fun onExceptionRequest(url: String) {}
     fun onReceivedError(url: String, description: String, isMainFrame: Boolean)
     fun onReceivedHttpError(url: String, statusCode: Int, isMainFrame: Boolean) {}
@@ -43,6 +45,12 @@ class LwmadeWebViewClient(
     private val filterEngine: FilterEngine,
     private val configProvider: () -> PrivacyConfig,
     private val callbacks: WebViewClientCallbacks,
+    /**
+     * Bundled-extension request verdict, consulted only when the Rust engine
+     * allows a request. Runs on the binder thread; must be thread-safe and
+     * fast (the runtime memoizes verdicts). Null disables the extension path.
+     */
+    private val extensionBlocker: ((url: String, initiatorUrl: String, type: com.lwmade.browser.privacy.ResourceType, isMainFrame: Boolean, method: String) -> Boolean)? = null,
 ) : WebViewClient() {
 
     /**
@@ -67,8 +75,12 @@ class LwmadeWebViewClient(
         // Only network schemes are classified; data:/blob:/about: etc. pass through.
         if (scheme !in INTERCEPTABLE_SCHEMES) return null
 
+        // The extension origin is served only inside the hidden background
+        // WebView; user tabs must never load (or be navigated to) it.
+        if (request.url?.host == "lwmade.ubo") return emptyResponse()
+
         val config = configProvider()
-        if (!config.blockingEnabled || !filterEngine.isAvailable) return null
+        if (!config.blockingEnabled) return null
 
         // Never touch `view` here: this runs on a binder thread (see above).
         // Main-frame requests are first-party by definition; subresources are
@@ -80,17 +92,28 @@ class LwmadeWebViewClient(
             ResourceTypeInference.infer(url, request.requestHeaders ?: emptyMap(), request.isForMainFrame)
         }
 
-        return when (filterEngine.check(url, sourceUrl, type)) {
-            Decision.BLOCK -> {
-                callbacks.onBlockedRequest(url)
-                emptyResponse()
+        if (filterEngine.isAvailable) {
+            when (filterEngine.check(url, sourceUrl, type)) {
+                Decision.BLOCK -> {
+                    callbacks.onBlockedRequest(url)
+                    return emptyResponse()
+                }
+                Decision.EXCEPTION -> callbacks.onExceptionRequest(url)
+                Decision.ALLOW -> Unit
             }
-            Decision.EXCEPTION -> {
-                callbacks.onExceptionRequest(url)
-                null
-            }
-            Decision.ALLOW -> null
         }
+
+        // Bundled extension gets the final word on requests the Rust engine
+        // allowed (it also applies cosmetic/scriptlet features from content
+        // scripts, which the engine cannot).
+        val blocker = extensionBlocker
+        if (blocker != null &&
+            blocker(url, sourceUrl, type, request.isForMainFrame, request.method ?: "GET")
+        ) {
+            callbacks.onExtensionBlockedRequest(url)
+            return emptyResponse()
+        }
+        return null
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -111,6 +134,7 @@ class LwmadeWebViewClient(
      * everything else (file:, content:, javascript:, data:, …) is blocked.
      */
     private fun handleNavigation(uri: Uri): Boolean {
+        if (uri.host == "lwmade.ubo") return true
         return when (uri.scheme?.lowercase()) {
             "http", "https" -> false
             "tel", "mailto", "sms", "intent", "market", "geo" -> callbacks.onExternalScheme(uri)

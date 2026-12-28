@@ -33,9 +33,9 @@ sealed interface InstallError {
  *
  * Install-time validation (spec §9, §11):
  * - `manifest.json` must exist and parse as MV2 (MV3 is rejected explicitly).
- * - Extensions declaring a background page/scripts are rejected with
- *   [InstallError.BackgroundUnsupported] rather than installed-half-working:
- *   WebView has no background runtime (see docs/EXTENSIONS.md).
+ * - User-installed extensions declaring a background page/scripts are
+ *   rejected with [InstallError.BackgroundUnsupported]: the background
+ *   runtime hosts only the bundled extension (see docs/EXTENSIONS.md).
  * - Package size is capped; every copied file must resolve inside the
  *   destination directory (canonical-path check defeats `../` tricks and
  *   symlink escapes within the source tree as far as plain file copying can).
@@ -131,6 +131,26 @@ class ExtensionManager(private val rootDir: File) {
         return InstallResult.Success(installed)
     }
 
+    /**
+     * Registers the already-extracted bundled extension (files must already
+     * be in [extensionDir]). Unlike [install], a background page is allowed:
+     * bundled code is ours to wire to the runtime host. Re-registering keeps
+     * the user's enabled flag and install timestamp.
+     */
+    fun registerBundled(id: String, manifestRawJson: String): InstalledExtension? {
+        val manifest = (ManifestParser.parse(manifestRawJson) as? ManifestResult.Success)?.manifest
+            ?: return null
+        val existing = get(id)
+        val installed = InstalledExtension(
+            id = id,
+            manifest = manifest,
+            enabled = existing?.enabled ?: true,
+            installedAtEpochMs = existing?.installedAtEpochMs ?: System.currentTimeMillis(),
+        )
+        persist(list().filter { it.id != id } + installed)
+        return installed
+    }
+
     fun setEnabled(id: String, enabled: Boolean) {
         persist(list().map { if (it.id == id) it.copy(enabled = enabled) else it })
     }
@@ -138,6 +158,7 @@ class ExtensionManager(private val rootDir: File) {
     /** Deletes the extension files, its isolated storage, and its metadata. */
     fun remove(id: String) {
         extensionDir(id).deleteRecursively()
+        if (id == BundledExtension.ID) BundledExtension.markUserRemoved(this)
         persist(list().filter { it.id != id })
     }
 

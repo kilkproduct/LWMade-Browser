@@ -3,6 +3,7 @@ package com.lwmade.browser
 import android.content.Context
 import com.lwmade.browser.extensions.ContentScriptInjector
 import com.lwmade.browser.extensions.ExtensionManager
+import com.lwmade.browser.extensions.ExtensionRuntime
 import com.lwmade.browser.privacy.RustFilterEngine
 import com.lwmade.browser.storage.BrowserDatabase
 import com.lwmade.browser.storage.FilterListStore
@@ -30,6 +31,7 @@ class AppGraph(context: Context) {
     val filterEngine = RustFilterEngine()
     val extensionManager = ExtensionManager(File(appContext.filesDir, "extensions"))
     val contentScriptInjector = ContentScriptInjector(extensionManager)
+    val extensionRuntime = ExtensionRuntime(appContext, extensionManager)
 
     fun toDependencies(): AppDependencies = AppDependencies(
         context = appContext,
@@ -41,5 +43,6 @@ class AppGraph(context: Context) {
         filterListStore = filterListStore,
         extensionManager = extensionManager,
         contentScriptInjector = contentScriptInjector,
+        extensionRuntime = extensionRuntime,
     )
 }

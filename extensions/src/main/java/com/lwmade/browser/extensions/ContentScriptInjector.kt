@@ -31,6 +31,10 @@ class ContentScriptInjector(private val manager: ExtensionManager) {
     fun injectMatching(webView: WebView, url: String, phase: Phase): Int {
         var injected = 0
         for (extension in manager.enabledExtensions()) {
+            // The bundled extension's content scripts are owned by
+            // ExtensionRuntime (document-start registration); injecting them
+            // here too would double-run uBO's content bootstrap.
+            if (extension.id == BundledExtension.ID) continue
             val manifest = extension.manifest
             for (spec in manifest.contentScripts) {
                 val phaseMatches = when (spec.runAt) {
