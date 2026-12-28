@@ -145,7 +145,12 @@ class BrowserViewModel(
                 val restoreEnabled = deps.settingsRepository.settings.first().restoreTabsOnStartup
                 if (restoreEnabled) {
                     deps.settingsRepository.tabRestoreUrls.first().forEach { url ->
-                        if (url.isNotBlank()) tabManager.restoreTab(url)
+                        if (url.isNotBlank()) {
+                            val tab = tabManager.restoreTab(url)
+                            // Queue the load: without this the restored tab's
+                            // WebView is created blank and never navigates.
+                            pendingNavigations[tab.id] = url
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -392,6 +397,7 @@ class BrowserViewModel(
     fun closeTab(id: String) {
         pool.destroy(id)
         defaultUserAgents.remove(id)
+        pendingNavigations.remove(id)
         tabManager.closeTab(id)
         syncBookmarkState()
     }

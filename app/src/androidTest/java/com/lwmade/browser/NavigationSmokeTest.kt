@@ -5,7 +5,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performImeAction
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import org.junit.Rule
 import org.junit.Test
 
@@ -38,10 +38,17 @@ class NavigationSmokeTest {
     }
 
     private fun submitOmniboxText(text: String) {
+        // The toolbar (and omnibox) only render once startup has created or
+        // restored an active tab. A previous test's completed navigation is
+        // persisted as a restorable tab, so the omnibox may show that URL
+        // rather than the "Search or enter address" placeholder — wait for
+        // the editable field itself, not the placeholder text.
         composeRule.waitUntil(timeoutMillis = 15_000) {
-            textDisplayed("Search or enter address")
+            composeRule.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNode(hasSetTextAction()).performTextInput(text)
+        // Replace (not append) so any restored URL text can't corrupt the
+        // submitted input.
+        composeRule.onNode(hasSetTextAction()).performTextReplacement(text)
         composeRule.onNode(hasSetTextAction()).performImeAction()
     }
 
