@@ -261,6 +261,19 @@ object FingerprintShield {
       } catch (e) {}
 
       var patchPC = function (pc) {
+        // Backstop that does not depend on handler-attribute interception:
+        // a capture listener registered at construction (before any page
+        // listener can exist) stops propagation of private candidates, so
+        // neither addEventListener listeners nor the onicecandidate handler
+        // (dispatched after capture listeners at the target) ever see them.
+        try {
+          var origAddFinal = pc.addEventListener.bind(pc);
+          origAddFinal('icecandidate', function (ev) {
+            if (!candidateAllowed(ev)) {
+              try { ev.stopImmediatePropagation(); } catch (e) {}
+            }
+          }, true);
+        } catch (e) {}
         try {
           var origAdd = pc.addEventListener.bind(pc);
           pc.addEventListener = function (type, listener, options) {

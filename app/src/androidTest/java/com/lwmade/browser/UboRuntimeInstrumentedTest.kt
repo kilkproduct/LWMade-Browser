@@ -67,7 +67,7 @@ class UboRuntimeInstrumentedTest {
             while (!tabPathLive && System.currentTimeMillis() < verdictDeadline) {
                 // Re-sync in case another component's tab sync removed ours.
                 runtime.syncTabs(listOf(testTab))
-                tabPathLive = runtime.shouldBlock(
+                val blocked = runtime.shouldBlock(
                     url = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
                     initiatorUrl = "https://example.com/?ubo-probe=${probeAttempt++}",
                     type = ResourceType.SCRIPT,
@@ -75,13 +75,27 @@ class UboRuntimeInstrumentedTest {
                     method = "GET",
                     tabKey = tabKey,
                 )
+                // Require BOTH directions live: a blocked probe alone could
+                // also come from suspend semantics cancelling everything.
+                val allowed = runtime.shouldBlock(
+                    url = "https://example.com/static/probe${probeAttempt}.js",
+                    initiatorUrl = "https://example.com/?ubo-probe=${probeAttempt++}",
+                    type = ResourceType.SCRIPT,
+                    isMainFrame = false,
+                    method = "GET",
+                    tabKey = tabKey,
+                ) == false
+                tabPathLive = blocked && allowed
                 if (!tabPathLive) Thread.sleep(250)
             }
-            assertTrue("uBO per-tab verdict path never answered", tabPathLive)
+            assertTrue(
+                "uBO per-tab verdict path never answered (${runtime.debugStatus})",
+                tabPathLive,
+            )
 
             // EasyList (bundled) blocks Google's ad script...
             assertTrue(
-                "expected uBO to block pagead2.googlesyndication.com",
+                "expected uBO to block pagead2.googlesyndication.com (${runtime.debugStatus})",
                 runtime.shouldBlock(
                     url = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
                     initiatorUrl = "https://example.com/",
@@ -93,7 +107,7 @@ class UboRuntimeInstrumentedTest {
             )
             // ...and EasyPrivacy blocks Google Analytics.
             assertTrue(
-                "expected uBO to block google-analytics.com",
+                "expected uBO to block google-analytics.com (${runtime.debugStatus})",
                 runtime.shouldBlock(
                     url = "https://www.google-analytics.com/analytics.js",
                     initiatorUrl = "https://example.com/",
@@ -105,7 +119,7 @@ class UboRuntimeInstrumentedTest {
             )
             // First-party script is allowed.
             assertFalse(
-                "expected first-party script to be allowed",
+                "expected first-party script to be allowed (${runtime.debugStatus})",
                 runtime.shouldBlock(
                     url = "https://example.com/static/lib.js",
                     initiatorUrl = "https://example.com/",

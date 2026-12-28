@@ -676,6 +676,10 @@ class ExtensionRuntime(
         }
         val verdict = if (completed) resultCancel == true else false
         if (verdict) verdictCache[cacheKey] = true
+        Log.d(
+            LOG_TAG,
+            "verdict eval completed=$completed cancel=$resultCancel bgReady=$bgReady",
+        )
         return verdict
     }
 
@@ -685,9 +689,11 @@ class ExtensionRuntime(
             val inner = JSONArray("[$evaluateResult]").optString(0)
             val obj = JSONObject(inner)
             if (!obj.optBoolean("ready")) {
+                if (bgReady) Log.w(LOG_TAG, "background readiness lost (ready=false)")
                 bgReady = false
                 null
             } else {
+                if (!bgReady) Log.w(LOG_TAG, "background ready")
                 bgReady = true
                 obj.optBoolean("cancel")
             }
