@@ -2,9 +2,16 @@ name: Instrumented (emulator)
 
 # Device/emulator verification that the container-only CI job cannot provide:
 # launches the real app, navigates from the omnibox, exercises the JNI filter
-# engine with the native library bundled, and surfaces failures (gradle tail,
-# logcat FATAL EXCEPTION extracts, JUnit XML) in the job summary + artifacts.
+# engine with the native library bundled, and surfaces failures (gradle tails,
+# JUnit XML, logcat FATAL EXCEPTION extracts) in the job summary + artifacts.
 # See NavigationSmokeTest and RustFilterEngineInstrumentedTest.
+#
+# Evidence plumbing notes (learned the hard way):
+# - Emulator steps run a flat, simple sh script only; complex shell (brace
+#   blocks, globs, loops) inside reactivecircus/android-emulator-runner died
+#   with exit 2 and no output (runs 52282624058, 52285219962).
+# - Diagnostics are published by a plain follow-up step with `if: always()`
+#   reading log files the emulator steps leave on disk.
 
 on:
   pull_request:
@@ -44,11 +51,11 @@ jobs:
           sudo udevadm trigger --name-match=kvm >/dev/null 2>&1 || true
           ls -l /dev/kvm || true
 
-      # Exercise the real JNI path (isAvailable=true) on the x86_64 emulator:
-      # build the engine for x86_64 into the app APK. The privacy library gets
-      # its copy only AFTER the app tests finish: putting the same .so into
-      # both app and library jniLibs up front fails APK packaging with a
-      # duplicate-file error (observed in run 52281441698).
+      # Build the engine for x86_64 into the app APK (page loads then consult
+      # it via shouldInterceptRequest -> nativeCheck). The privacy library
+      # gets its copy only after the app tests finish: putting the same .so
+      # into both app and library jniLibs up front fails APK packaging with
+      # a duplicate-file error (run 52281441698).
       - name: Install NDK for cargo-ndk
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
@@ -95,7 +102,7 @@ jobs:
           done
           exit $CODE
 
-      - name: Run emulator tests (app navigation + privacy JNI), dump diagnostics
+      - name: App navigation tests on emulator (native bundled)
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -106,43 +113,74 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           script: |
-            set +e
-            SUMMARY="${GITHUB_STEP_SUMMARY:-/tmp/summary.md}"
-            C1=0; C2=0
-            {
-              echo "## App connected tests (native bundled)"
-              ./gradlew :app:connectedDebugAndroidTest --stacktrace > /tmp/app-test.log 2>&1 || C1=$?
-              echo "APP_GRADLE_EXIT=$C1"
-              tail -n 50 /tmp/app-test.log
-              echo ""
-              echo "## Privacy JNI connected tests"
-              mkdir -p privacy/src/main/jniLibs/x86_64
-              cp app/src/main/jniLibs/x86_64/liblwmade_core.so privacy/src/main/jniLibs/x86_64/
-              ./gradlew :privacy:connectedDebugAndroidTest --stacktrace > /tmp/privacy-test.log 2>&1 || C2=$?
-              echo "PRIVACY_GRADLE_EXIT=$C2"
-              tail -n 80 /tmp/privacy-test.log
-              echo ""
-              echo "## JUnit failures (if any)"
-              grep -h -A 12 "<failure\|<error" app/build/outputs/androidTest-results/connected/**/*.xml privacy/build/outputs/androidTest-results/connected/**/*.xml 2>/dev/null | head -n 120 || true
-              echo ""
-              echo "## Logcat FATAL EXCEPTION extract"
-              adb logcat -d -t 8000 > /tmp/logcat.txt 2>/dev/null || true
-              grep -i -A 40 "FATAL EXCEPTION" /tmp/logcat.txt | head -n 160 || true
-              echo ""
-              echo "## Logcat native crash extract"
-              grep -i -A 8 "Fatal signal\|tombstone\|lwmade_core" /tmp/logcat.txt | head -n 120 || true
-              echo ""
-              echo "APP_GRADLE_EXIT=$C1 PRIVACY_GRADLE_EXIT=$C2"
-            } > /tmp/diag.txt 2>&1
-            cat /tmp/diag.txt >> "$SUMMARY"
-            # Mirror the most useful lines as annotations (visible via API).
-            grep -i -m 6 "FATAL EXCEPTION\|Fatal signal\|FAILED\|e: " /tmp/diag.txt | while IFS= read -r line; do
-              clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-180)
-              echo "::error title=Emulator diagnostic::$clean"
-            done || true
-            cat /tmp/diag.txt
-            if [ "$C1" -ne 0 ]; then exit "$C1"; fi
-            exit "$C2"
+            echo "APP-TESTS-START"
+            ./gradlew :app:connectedDebugAndroidTest --stacktrace > app-gradle.log 2>&1 || true
+            tail -n 60 app-gradle.log || true
+            adb logcat -d -t 8000 > app-logcat.txt || true
+            grep -i -A 25 "FATAL EXCEPTION" app-logcat.txt | head -n 100 || true
+            echo "APP-TESTS-DONE"
+
+      - name: Privacy JNI tests on emulator (native bundled)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: |
+            echo "PRIVACY-TESTS-START"
+            mkdir -p privacy/src/main/jniLibs/x86_64
+            cp app/src/main/jniLibs/x86_64/liblwmade_core.so privacy/src/main/jniLibs/x86_64/
+            ./gradlew :privacy:connectedDebugAndroidTest --stacktrace > privacy-gradle.log 2>&1 || true
+            tail -n 60 privacy-gradle.log || true
+            adb logcat -d -t 8000 > privacy-logcat.txt || true
+            grep -i -A 25 "FATAL EXCEPTION" privacy-logcat.txt | head -n 100 || true
+            grep -i -A 6 "Fatal signal" privacy-logcat.txt | head -n 60 || true
+            echo "PRIVACY-TESTS-DONE"
+
+      # Publish whatever the emulator steps left on disk. Step conclusion is
+      # also derived here so the job fails iff a test suite failed, without
+      # depending on emulator-step exit-code propagation.
+      - name: Publish diagnostics and verdict
+        if: always()
+        run: |
+          set +e
+          FAIL=0
+          {
+            echo "## Emulator diagnostics"
+            for f in app-gradle.log privacy-gradle.log; do
+              if [ -f "$f" ]; then
+                echo "### $f (tail)"
+                echo '```'
+                tail -n 60 "$f"
+                echo '```'
+              else
+                echo "### $f MISSING (emulator step produced no log)"
+                FAIL=1
+              fi
+            done
+            echo "### JUnit failures"
+            grep -h -A 10 "<failure" app/build/outputs/androidTest-results/connected/debug/*.xml privacy/build/outputs/androidTest-results/connected/debug/*.xml 2>/dev/null | head -n 120 || echo "(none found)"
+            grep -l "<failure" app/build/outputs/androidTest-results/connected/debug/*.xml privacy/build/outputs/androidTest-results/connected/debug/*.xml >/dev/null 2>&1 && FAIL=1
+            for f in app-logcat.txt privacy-logcat.txt; do
+              if [ -f "$f" ]; then
+                echo "### $f fatal extracts"
+                echo '```'
+                grep -i -A 25 "FATAL EXCEPTION" "$f" | head -n 100
+                grep -i -A 6 "Fatal signal" "$f" | head -n 60
+                echo '```'
+              fi
+            done
+            echo "VERDICT_FAIL=$FAIL"
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -i -h "FATAL EXCEPTION\|Fatal signal" app-logcat.txt privacy-logcat.txt 2>/dev/null | head -n 6 | while IFS= read -r line; do
+            clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-180)
+            echo "::error title=Emulator crash::$clean"
+          done
+          exit $FAIL
 
       - name: Upload instrumentation reports
         if: failure()
@@ -150,6 +188,10 @@ jobs:
         with:
           name: instrumented-reports
           path: |
+            app-gradle.log
+            privacy-gradle.log
+            app-logcat.txt
+            privacy-logcat.txt
             app/build/outputs/androidTest-results/
             app/build/reports/androidTests/
             privacy/build/outputs/androidTest-results/
