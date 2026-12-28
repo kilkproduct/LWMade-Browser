@@ -142,7 +142,7 @@ fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                             modifier = Modifier.padding(top = 8.dp),
                         )
                     } else {
-                        StatRow("Rules loaded", ruleCount)
+                        StatRow("Rules loaded", ruleCount.toLong())
                         StatRow("Requests checked", stats.checked)
                         StatRow("Blocked", stats.blocked)
                         StatRow("Allowed by exception", stats.exceptions)
@@ -437,7 +437,7 @@ private fun queryDisplayName(context: android.content.Context, uri: Uri): String
 }
 
 @Composable
-private fun StatRow(label: String, value: Int) {
+private fun StatRow(label: String, value: Long) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
