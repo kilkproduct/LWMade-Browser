@@ -452,20 +452,21 @@ private fun BrowserToolbar(
                 Text(
                     when {
                         !appSettings.blockingEnabled ->
-                            "Ad/tracker blocking is off in Settings."
+                            "Ad and tracker blocking is off. Turn it on in Settings."
                         !viewModel.engineAvailable ->
-                            "Filter engine unavailable: the native library is not present in this build, so no requests are blocked. See Privacy dashboard."
+                            "Protection isn't available in this build, so nothing is being blocked. " +
+                                "See the privacy dashboard for details."
                         tab.blockedCount > 0 ->
-                            "${tab.blockedCount} request(s) blocked in this tab this session."
+                            "${tab.blockedCount} ads and trackers blocked in this tab."
                         else ->
-                            "No requests blocked in this tab yet."
+                            "Nothing blocked in this tab yet."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(vertical = 12.dp),
                 )
                 Text(
-                    "Session: ${engineStats.checked} checked · ${engineStats.blocked} blocked · " +
-                        "${engineStats.exceptions} exceptions",
+                    "${engineStats.checked} requests checked this session · " +
+                        "${engineStats.exceptions} allowed by exception",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -476,7 +477,7 @@ private fun BrowserToolbar(
                             onOpenDestination(Destination.PRIVACY)
                         },
                         shape = MaterialTheme.shapes.medium,
-                    ) { Text("Open privacy dashboard") }
+                    ) { Text("Privacy dashboard") }
                 }
             }
         }

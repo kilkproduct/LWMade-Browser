@@ -45,30 +45,29 @@ fun AboutScreen(onBack: () -> Unit) {
                 "Privacy",
                 "No analytics, no advertising SDKs, no accounts, no cloud sync. " +
                     "Browsing data stays on this device. Optional connections (Safe Browsing, " +
-                    "search engine, filter-list updates you trigger) are documented in docs/PRIVACY.md.",
+                    "your search engine, filter-list updates you start) only happen when you use those features.",
             )
             AboutSection(
                 "Ad & tracker blocking",
-                "Network rules are matched by a Rust engine (rust-core) from filter lists you add. " +
-                    "Cosmetic hiding is not applied on WebView in this milestone; see docs/WEBVIEW_LIMITATIONS.md " +
-                    "for exactly what can and cannot be blocked.",
+                "Ads and trackers are blocked using filter lists you add, matched by a built-in " +
+                    "engine. Android's WebView can't hide the empty spaces left by blocked ads, " +
+                    "so a page may occasionally show a blank gap where an ad was.",
             )
             AboutSection(
                 "Extensions",
-                "A Manifest V2 compatibility layer with an explicit capability matrix. " +
-                    "Unsupported APIs return clear errors instead of pretending to work. See docs/EXTENSIONS.md.",
+                "Extensions add features like extra blocking. Anything this browser can't run " +
+                    "fails with a clear error instead of pretending to work.",
             )
             AboutSection(
                 "License",
-                "LWMade Browser is free software under the GNU General Public License v3.0 (see LICENSE). " +
-                    "The filter engine interface is designed to also accommodate Brave's adblock-rust " +
-                    "(MPL-2.0). See docs/adr/0002-adblock-rust-evaluation.md.",
+                "LWMade Browser is free software under the GNU General Public License v3.0. " +
+                    "Includes uBlock Origin by Raymond Hill and contributors, used under the GPL v3.",
             )
             AboutSection(
                 "Known limitations",
-                "WebView exposes less control than a full Chromium build: no per-type request " +
-                    "identity, limited anti-fingerprinting hooks, and no extension runtime. " +
-                    "This release documents those limits instead of hiding them.",
+                "Android's WebView gives this browser less control than a full browser engine: " +
+                    "some anti-fingerprinting tricks aren't possible, and hiding the gaps left " +
+                    "by blocked ads is limited. The app tells you about these limits instead of hiding them.",
             )
         }
     }

@@ -137,6 +137,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                     Destination.PRIVACY -> PrivacyDashboardScreen(
                         viewModel = viewModel,
                         onBack = { openBrowser() },
+                        onOpenSettings = { destination = Destination.SETTINGS },
                     )
                     Destination.EXTENSIONS -> ExtensionsScreen(
                         viewModel = viewModel,

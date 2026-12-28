@@ -1,5 +1,9 @@
 package com.lwmade.browser.ui.screens
 
+import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,8 +30,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -41,6 +51,22 @@ import androidx.compose.ui.unit.dp
  * same affordance must look and behave the same everywhere (Operate mode:
  * consistency over surprise).
  */
+
+/**
+ * True when the user has asked Android to minimize animation. Every custom
+ * animation in the app must consult this and skip work when it is set.
+ */
+@Composable
+fun rememberReducedMotion(): Boolean {
+    val context = LocalContext.current
+    return remember {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) == 0f
+    }
+}
 
 /** Standard top bar for secondary screens: back + title + optional actions. */
 @Composable
@@ -141,6 +167,14 @@ fun EmptyState(
     body: String,
     action: (@Composable () -> Unit)? = null,
 ) {
+    val reducedMotion = rememberReducedMotion()
+    var visible by remember { mutableStateOf(reducedMotion) }
+    LaunchedEffect(Unit) { visible = true }
+    AnimatedVisibility(
+        visible = visible,
+        enter = if (reducedMotion) fadeIn() else fadeIn() + slideInVertically(initialOffsetY = { it / 3 }),
+        modifier = Modifier.fillMaxSize(),
+    ) {
     Column(
         modifier = Modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.Center,
@@ -172,6 +206,7 @@ fun EmptyState(
         action?.let {
             Box(modifier = Modifier.padding(top = 20.dp)) { it() }
         }
+    }
     }
 }
 

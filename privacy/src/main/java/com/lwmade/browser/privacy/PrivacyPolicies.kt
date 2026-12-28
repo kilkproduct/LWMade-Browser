@@ -74,46 +74,47 @@ object FingerprintPolicy {
 
         return listOf(
             state(
-                { "Third-party cookies blocked (CookieManager) and site permissions denied by default." },
-                "Third-party cookie and permission settings follow the master toggles only.",
+                { "Third-party cookies are blocked, so sites can't track you across the web. " +
+                    "Sites also can't ask for your camera, microphone, or location." },
+                "These protections are off. Turn on fingerprinting defenses in Settings to enable them.",
             ).copy(area = "Cookies & site permissions"),
             FingerprintDefense(
-                area = "Geolocation",
+                area = "Location",
                 status = if (on) DefenseStatus.SUPPORTED else DefenseStatus.PARTIAL,
                 detail = if (on) {
-                    "WebSettings geolocation disabled; permission prompts denied."
+                    "Sites can't see where you are. Location requests are always denied."
                 } else {
-                    "Geolocation setting follows the master toggle; prompts still denied (PermissionPolicy)."
+                    "Location requests are still denied; the extra protections are off."
                 },
             ),
             FingerprintDefense(
-                area = "Canvas / WebGL / AudioContext fingerprinting",
+                area = "Canvas & graphics fingerprinting",
                 status = DefenseStatus.UNSUPPORTED,
-                detail = "System WebView exposes no API to perturb or block these surfaces. " +
-                    "No JavaScript is injected to fake protection (spec §7).",
+                detail = "Some sites can recognize your device from how it draws graphics and " +
+                    "plays audio. Android doesn't let this browser stop that, so we don't pretend to.",
             ),
             FingerprintDefense(
-                area = "Screen size, devicePixelRatio, hardwareConcurrency, deviceMemory",
+                area = "Screen size & device details",
                 status = DefenseStatus.UNSUPPORTED,
-                detail = "Values come from the real device via the renderer; WebView has no override API. " +
-                    "Report your exposure at e.g. amiunique.org / cover your tracks (EFF).",
+                detail = "Your screen size and device capabilities are visible to sites. " +
+                    "Android gives this browser no way to hide them.",
             ),
             FingerprintDefense(
-                area = "User-Agent string",
+                area = "User agent",
                 status = DefenseStatus.PARTIAL,
-                detail = "Default WebView UA is kept (it contains device model + WebView version). " +
-                    "Overriding it would break sites and is not done by default; see docs/PRIVACY.md.",
+                detail = "Sites can see your device model and browser version. Changing this " +
+                    "breaks many websites, so it is left as-is.",
             ),
             FingerprintDefense(
-                area = "Timezone / locale",
+                area = "Timezone & language",
                 status = DefenseStatus.UNSUPPORTED,
-                detail = "Taken from the OS. WebView offers no supported override.",
+                detail = "Sites can see your timezone and language. They come from your phone's settings.",
             ),
             FingerprintDefense(
-                area = "WebRTC local IP exposure",
+                area = "Voice & video chat (WebRTC)",
                 status = DefenseStatus.PARTIAL,
-                detail = "WebView does not expose a mDNS/obfuscation toggle; exposure depends on the WebView build. " +
-                    "Treat as unsupported unless your WebView version documents otherwise.",
+                detail = "During voice or video chat, a site may learn your local network " +
+                    "address. Android gives this browser no switch to hide it.",
             ),
         )
     }

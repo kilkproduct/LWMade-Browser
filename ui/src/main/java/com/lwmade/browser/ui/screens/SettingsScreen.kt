@@ -61,19 +61,19 @@ fun SettingsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
             SectionHeader("Privacy")
             SwitchRow(
                 title = "Block ads & trackers",
-                subtitle = "Applies your filter lists to network requests. Requires the native filter engine.",
+                subtitle = "Uses your filter lists and extensions to block ads and trackers.",
                 checked = settings.blockingEnabled,
                 onCheckedChange = { viewModel.setBlockingEnabled(it) },
             )
             SwitchRow(
                 title = "Safe Browsing",
-                subtitle = "WebView checks URLs against Google Safe Browsing lists. See docs/PRIVACY.md for what is sent.",
+                subtitle = "Warns you before visiting dangerous sites. Uses Google Safe Browsing.",
                 checked = settings.safeBrowsingEnabled,
                 onCheckedChange = { viewModel.setSafeBrowsingEnabled(it) },
             )
             SwitchRow(
                 title = "Fingerprinting defenses",
-                subtitle = "Supported WebView-level defenses only. Canvas/WebGL exposure cannot be blocked; see the privacy dashboard.",
+                subtitle = "Limits how sites can recognize your device. Some methods can't be blocked on Android.",
                 checked = settings.fingerprintProtectionEnabled,
                 onCheckedChange = { viewModel.setFingerprintEnabled(it) },
             )
@@ -85,7 +85,7 @@ fun SettingsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
             )
             SwitchRow(
                 title = "JavaScript",
-                subtitle = "Off breaks most modern sites. This browser never adds its own JavaScript bridges either way.",
+                subtitle = "Off breaks most modern sites, so leave this on unless you have a reason.",
                 checked = settings.javaScriptEnabled,
                 onCheckedChange = { viewModel.setJavaScriptEnabled(it) },
             )

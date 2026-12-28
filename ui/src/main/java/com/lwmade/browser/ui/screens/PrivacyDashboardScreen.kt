@@ -3,6 +3,8 @@ package com.lwmade.browser.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateLongAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -45,7 +47,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.lwmade.browser.privacy.DefenseStatus
 import com.lwmade.browser.privacy.FingerprintPolicy
 import com.lwmade.browser.storage.FilterListStore
 import com.lwmade.browser.ui.viewmodel.BrowserViewModel
@@ -59,7 +60,11 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
+fun PrivacyDashboardScreen(
+    viewModel: BrowserViewModel,
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit = {},
+) {
     val settings by viewModel.settings.collectAsState()
     val stats by viewModel.engineStats.collectAsState()
     val ruleCount by viewModel.ruleCount.collectAsState()
@@ -143,6 +148,10 @@ fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(top = 8.dp),
                         )
+                        TextButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.padding(top = 4.dp),
+                        ) { Text("Open Settings") }
                     } else {
                         val blockingUi = blocking
                         Row(
@@ -186,7 +195,7 @@ fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
             // --- Filter lists ---------------------------------------------------
             SectionHeader("Filter lists")
             Text(
-                "Lists are downloaded only when you add them here. You can inspect every source URL below.",
+                "Block ads and trackers with lists you choose. Nothing downloads until you tap Add.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -281,29 +290,10 @@ fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
             }
 
             // --- Fingerprinting ---------------------------------------------------
-            SectionHeader("Fingerprinting defenses")
-            Text(
-                "Only defenses Android System WebView actually supports are claimed. " +
-                    "Unsupported surfaces are listed as unsupported. See docs/PRIVACY.md.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
+            SectionHeader("Device fingerprinting")
             FingerprintPolicy.defenses(viewModel.privacyConfig()).forEach { defense ->
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            defense.area,
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        val (label, kind) = when (defense.status) {
-                            DefenseStatus.SUPPORTED -> "Supported" to StatusKind.OK
-                            DefenseStatus.PARTIAL -> "Partial" to StatusKind.PARTIAL
-                            DefenseStatus.UNSUPPORTED -> "Unsupported" to StatusKind.UNSUPPORTED
-                        }
-                        StatusChip(text = label, kind = kind)
-                    }
+                    Text(defense.area, style = MaterialTheme.typography.titleSmall)
                     Text(
                         defense.detail,
                         style = MaterialTheme.typography.bodySmall,
@@ -470,10 +460,27 @@ private fun queryDisplayName(context: android.content.Context, uri: Uri): String
 }
 
 @Composable
+/**
+ * Smoothly counts toward [target]. Jumps instantly when the user has asked
+ * Android to minimize animation, or when the change is huge (e.g. first
+ * load of lifetime totals) so numbers never sweep through nonsense values.
+ */
+@Composable
+private fun animatedCount(target: Long): Long {
+    val reduced = rememberReducedMotion()
+    val animated by animateLongAsState(
+        targetValue = target,
+        animationSpec = tween(durationMillis = if (reduced) 0 else 450),
+        label = "blockingCount",
+    )
+    return animated
+}
+
 private fun HeroStat(value: Long, label: String, modifier: Modifier = Modifier) {
+    val displayed = animatedCount(value)
     Column(modifier = modifier) {
         Text(
-            NumberFormat.getIntegerInstance().format(value),
+            NumberFormat.getIntegerInstance().format(displayed),
             style = MaterialTheme.typography.titleLarge,
         )
         Text(
@@ -497,7 +504,7 @@ private fun StatRow(label: String, value: Long) {
             modifier = Modifier.weight(1f),
         )
         Text(
-            NumberFormat.getIntegerInstance().format(value),
+            NumberFormat.getIntegerInstance().format(animatedCount(value)),
             style = MaterialTheme.typography.bodyMedium,
         )
     }

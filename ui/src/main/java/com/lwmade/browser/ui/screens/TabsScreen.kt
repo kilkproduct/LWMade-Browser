@@ -97,6 +97,7 @@ fun TabsScreen(
         ) {
             items(tabs, key = { it.id }) { tab ->
                 TabCard(
+                    modifier = Modifier.animateItem(),
                     tab = tab,
                     isActive = tab.id == activeTabId,
                     onClick = {
@@ -113,6 +114,7 @@ fun TabsScreen(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TabCard(
+    modifier: Modifier = Modifier,
     tab: TabState,
     isActive: Boolean,
     onClick: () -> Unit,
@@ -120,7 +122,7 @@ private fun TabCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .semantics { selected = isActive }
             .combinedClickable(onClick = onClick),

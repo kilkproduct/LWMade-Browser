@@ -19,7 +19,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,8 +39,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.documentfile.provider.DocumentFile
-import com.lwmade.browser.extensions.ApiSupport
-import com.lwmade.browser.extensions.ExtensionCapabilities
 import com.lwmade.browser.extensions.ExtensionManager
 import com.lwmade.browser.extensions.InstalledExtension
 import com.lwmade.browser.ui.viewmodel.BrowserViewModel
@@ -100,9 +97,8 @@ fun ExtensionsScreen(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
         ) {
             Text(
-                "Manifest V2 compatibility layer (capability-based). Only the APIs listed " +
-                    "below as Supported/Partial actually work; everything else fails with a " +
-                    "clear error. Full details in docs/EXTENSIONS.md.",
+                "Extensions add features like extra ad blocking. uBlock Origin is included " +
+                    "and already on. You can also install one from a folder.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -117,8 +113,8 @@ fun ExtensionsScreen(
                 Text("Install from folder…")
             }
             Text(
-                "Pick the folder containing the extension's manifest.json. It is validated " +
-                    "and copied into app storage; permissions are shown before use.",
+                "Choose the extension's folder. It's checked first, then appears below. " +
+                    "Its permissions are listed on its card.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -128,8 +124,8 @@ fun ExtensionsScreen(
                 EmptyState(
                     icon = { Icon(Icons.Default.AddCircle, contentDescription = null) },
                     title = "No extensions installed",
-                    body = "Extensions you install appear here. You can disable or remove them at any time; " +
-                        "their data stays in isolated per-extension storage.",
+                    body = "Extensions you add appear here. Turn one off or remove it whenever you like; " +
+                        "its settings stay on this device.",
                 )
             } else {
                 extensions.forEach { extension ->
@@ -166,58 +162,18 @@ fun ExtensionsScreen(
                                     Icon(Icons.Default.Delete, contentDescription = "Remove extension")
                                 }
                             }
-                            if (extension.manifest.permissions.isNotEmpty()) {
+                            val friendly = friendlyPermissions(extension.manifest.permissions)
+                            if (friendly.isNotEmpty()) {
                                 Text(
-                                    "Permissions: ${extension.manifest.permissions.joinToString(", ")}",
+                                    "Needs permission to: ${friendly.joinToString(", ")}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 8.dp),
                                 )
                             }
-                            if (extension.manifest.contentScripts.isNotEmpty()) {
-                                Text(
-                                    "Content scripts: ${extension.manifest.contentScripts.size} rule set(s), " +
-                                        "patterns: ${extension.manifest.contentScripts.flatMap { it.matches }.joinToString(", ")}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 4.dp),
-                                )
-                            }
-                            extension.manifest.defaultPopup?.let { popup ->
-                                Text(
-                                    "Popup: $popup (PARTIAL: rendered when the UI host is present)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 4.dp),
-                                )
-                            }
                         }
                     }
                 }
-            }
-
-            SectionHeader("Capability matrix")
-            ExtensionCapabilities.matrix.forEach { capability ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(capability.api, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            capability.notes,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    val (label, kind) = when (capability.support) {
-                        ApiSupport.SUPPORTED -> "Supported" to StatusKind.OK
-                        ApiSupport.PARTIAL -> "Partial" to StatusKind.PARTIAL
-                        ApiSupport.UNSUPPORTED -> "Unsupported" to StatusKind.UNSUPPORTED
-                    }
-                    StatusChip(text = label, kind = kind)
-                }
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
             }
 
             TextButton(onClick = onOpenPrivacy, modifier = Modifier.padding(16.dp)) {
@@ -244,6 +200,24 @@ fun ExtensionsScreen(
         )
     }
 }
+
+/** Translates raw manifest permission names into plain-language capabilities. */
+internal fun friendlyPermissions(permissions: List<String>): List<String> = permissions.mapNotNull { permission ->
+    when (permission) {
+        "webRequest", "webRequestBlocking" -> "block ads and trackers on the pages you visit"
+        "<all_urls>", "*://*/*" -> "work on all websites"
+        "storage" -> "save its settings on this device"
+        "tabs" -> "see which tab you're on"
+        "alarms" -> "run scheduled updates"
+        "contextMenus" -> "add items to the page menu"
+        "privacy" -> "respect your privacy settings"
+        "windows" -> "open its own windows"
+        "webNavigation" -> "notice when pages open"
+        "notifications" -> "show notifications"
+        "identity" -> "sign in to its own service"
+        else -> null // Unknown permissions are not advertised to the user.
+    }
+}.distinct()
 
 /**
  * Recursively copies a SAF tree into [destDir] (plain files; symlinks cannot
