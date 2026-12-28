@@ -123,6 +123,15 @@ class ExtensionRuntime(
 
     private val preparedTabs: MutableMap<WebView, PreparedTab> =
         Collections.synchronizedMap(java.util.WeakHashMap())
+
+    /**
+     * WebViews whose renderer died or that we destroyed. Evaluating JS on
+     * such a WebView can SIGSEGV the app process in Chromium glue code, so
+     * every evaluation path checks this set first (all checks run on the
+     * main thread, where renderer-death delivery is serialized too).
+     */
+    private val retiredWebViews: MutableSet<WebView> =
+        Collections.synchronizedSet(Collections.newSetFromMap(java.util.WeakHashMap()))
     private val nonceByTabKey = ConcurrentHashMap<String, String>()
 
     // -- Bridge pending replies ----------------------------------------------
@@ -287,6 +296,7 @@ class ExtensionRuntime(
         val webView = bgWebView
         bgWebView = null
         if (webView != null) {
+            retiredWebViews.add(webView)
             runCatching {
                 webView.stopLoading()
                 webView.loadUrl("about:blank")
@@ -397,7 +407,7 @@ class ExtensionRuntime(
         // Fallback injection for WebViews without document-start support.
         val webView = tabWebViewProvider?.invoke(tabKey) ?: return
         val prepared = preparedTabs[webView] ?: return
-        if (running.get() && !prepared.docStartOk) {
+        if (running.get() && !prepared.docStartOk && webView !in retiredWebViews) {
             runCatching { webView.evaluateJavascript(buildContentScript(prepared), null) }
         }
     }
@@ -433,6 +443,14 @@ class ExtensionRuntime(
     // =========================================================================
 
     fun prepareTabWebView(tabKey: String, webView: WebView) {
+        // A replacement WebView for this tab (renderer recreation) retires
+        // its predecessor: queued evaluations to the old one must not run.
+        synchronized(preparedTabs) {
+            val stale = preparedTabs.entries
+                .filter { it.value.tabKey == tabKey && it.key !== webView }
+                .map { it.key }
+            stale.forEach { retiredWebViews.add(it) }
+        }
         val nonce = randomNonce(24)
         nonceByTabKey[tabKey] = nonce
         val prepared = PreparedTab(tabKey, nonce, null, false)
@@ -559,6 +577,10 @@ class ExtensionRuntime(
         val script = "window.__lwmadeWebRequest && window.__lwmadeWebRequest(" +
             JSONObject.quote(details.toString()) + ")"
         mainHandler.post {
+            if (webView in retiredWebViews || bgWebView !== webView) {
+                latch.countDown()
+                return@post
+            }
             try {
                 webView.evaluateJavascript(script) { value ->
                     val cancel = parseWebRequestResult(value)
@@ -644,12 +666,13 @@ class ExtensionRuntime(
             view: WebView,
             detail: android.webkit.RenderProcessGoneDetail,
         ): Boolean {
+            retiredWebViews.add(view)
             bgReady = false
             verdictCache.clear()
+            if (bgWebView === view) bgWebView = null
             val restarts = bgRestartCount.incrementAndGet()
             mainHandler.post {
                 runCatching { view.destroy() }
-                if (bgWebView === view) bgWebView = null
                 if (running.get() && restarts <= MAX_BG_RESTARTS) {
                     scope.launch {
                         delay(1000)
@@ -1107,7 +1130,10 @@ class ExtensionRuntime(
     // exactly what the background page is), so everything goes through the
     // main handler instead.
     private fun evalOnWebView(webView: WebView, script: String) {
-        mainHandler.post { runCatching { webView.evaluateJavascript(script, null) } }
+        mainHandler.post {
+            if (webView in retiredWebViews) return@post
+            runCatching { webView.evaluateJavascript(script, null) }
+        }
     }
 
     private fun dispatchToBackground(events: List<Pair<String, JSONArray>>) {
@@ -1215,6 +1241,10 @@ class ExtensionRuntime(
 
     private fun evalOnWebView(webView: WebView, script: String, callback: (String?) -> Unit) {
         mainHandler.post {
+            if (webView in retiredWebViews) {
+                callback(null)
+                return@post
+            }
             runCatching { webView.evaluateJavascript(script) { value -> callback(value) } }
                 .onFailure { callback(null) }
         }
