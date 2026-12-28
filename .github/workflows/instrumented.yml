@@ -1,8 +1,10 @@
 name: Instrumented (emulator)
 
 # Device/emulator verification that the container-only CI job cannot provide:
-# launches the real app, navigates from the omnibox, and fails with a logcat
-# dump if the process dies while loading a page. See NavigationSmokeTest.
+# launches the real app, navigates from the omnibox, exercises the JNI filter
+# engine with the native library bundled, and surfaces failures (gradle tail,
+# logcat FATAL EXCEPTION extracts, JUnit XML) in the job summary + artifacts.
+# See NavigationSmokeTest and RustFilterEngineInstrumentedTest.
 
 on:
   pull_request:
@@ -43,9 +45,10 @@ jobs:
           ls -l /dev/kvm || true
 
       # Exercise the real JNI path (isAvailable=true) on the x86_64 emulator:
-      # build the engine for x86_64 and bundle it into both the app APK (page
-      # loads consult it via shouldInterceptRequest) and the privacy library
-      # (direct JNI contract tests). Mirrors the arm64 steps in ci.yml.
+      # build the engine for x86_64 into the app APK. The privacy library gets
+      # its copy only AFTER the app tests finish: putting the same .so into
+      # both app and library jniLibs up front fails APK packaging with a
+      # duplicate-file error (observed in run 52281441698).
       - name: Install NDK for cargo-ndk
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
@@ -62,14 +65,13 @@ jobs:
           cargo install cargo-ndk
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
           export NDK_HOME="$ANDROID_NDK_HOME"
-          mkdir -p app/src/main/jniLibs privacy/src/main/jniLibs/x86_64
+          mkdir -p app/src/main/jniLibs
           cd rust-core
           cargo ndk -t x86_64 -o ../app/src/main/jniLibs build --release
           cd ..
-          cp app/src/main/jniLibs/x86_64/liblwmade_core.so privacy/src/main/jniLibs/x86_64/
-          find app/src/main/jniLibs privacy/src/main/jniLibs -name 'liblwmade_core.so' -print
+          find app/src/main/jniLibs -name 'liblwmade_core.so' -print
 
-      - name: Run navigation smoke tests on emulator (dump logcat on failure)
+      - name: Run emulator tests (app navigation + privacy JNI), dump diagnostics
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -80,15 +82,41 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           script: |
-            CODE=0
-            ./gradlew :app:connectedDebugAndroidTest --stacktrace || CODE=$?
-            ./gradlew :privacy:connectedDebugAndroidTest --stacktrace || { [ "$CODE" -eq 0 ] && CODE=$?; }
-            echo "GRADLE_EXIT=$CODE"
-            adb logcat -d -t 6000 > /tmp/logcat.txt || true
-            echo "===== FATAL EXCEPTION (if any) ====="
-            grep -i -A 40 "FATAL EXCEPTION" /tmp/logcat.txt | head -n 160 || true
-            echo "===== END LOGCAT EXTRACT ====="
-            exit $CODE
+            SUMMARY="${GITHUB_STEP_SUMMARY:-/tmp/summary.md}"
+            {
+              echo "## App connected tests (native bundled)"
+              ./gradlew :app:connectedDebugAndroidTest --stacktrace > /tmp/app-test.log 2>&1; C1=$?
+              echo "APP_GRADLE_EXIT=$C1"
+              tail -n 50 /tmp/app-test.log
+              echo ""
+              echo "## Privacy JNI connected tests"
+              mkdir -p privacy/src/main/jniLibs/x86_64
+              cp app/src/main/jniLibs/x86_64/liblwmade_core.so privacy/src/main/jniLibs/x86_64/
+              ./gradlew :privacy:connectedDebugAndroidTest --stacktrace > /tmp/privacy-test.log 2>&1; C2=$?
+              echo "PRIVACY_GRADLE_EXIT=$C2"
+              tail -n 80 /tmp/privacy-test.log
+              echo ""
+              echo "## JUnit failures (if any)"
+              grep -h -A 12 "<failure\|<error" app/build/outputs/androidTest-results/connected/**/*.xml privacy/build/outputs/androidTest-results/connected/**/*.xml 2>/dev/null | head -n 120 || true
+              echo ""
+              echo "## Logcat FATAL EXCEPTION extract"
+              adb logcat -d -t 8000 > /tmp/logcat.txt 2>/dev/null || true
+              grep -i -A 40 "FATAL EXCEPTION" /tmp/logcat.txt | head -n 160 || true
+              echo ""
+              echo "## Logcat native crash extract"
+              grep -i -A 8 "Fatal signal\|tombstone\|lwmade_core" /tmp/logcat.txt | head -n 120 || true
+              echo ""
+              echo "APP_GRADLE_EXIT=$C1 PRIVACY_GRADLE_EXIT=$C2"
+            } > /tmp/diag.txt 2>&1
+            cat /tmp/diag.txt >> "$SUMMARY"
+            # Mirror the most useful lines as annotations (visible via API).
+            grep -i -m 6 "FATAL EXCEPTION\|Fatal signal\|FAILED\|e: " /tmp/diag.txt | while IFS= read -r line; do
+              clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-180)
+              echo "::error title=Emulator diagnostic::$clean"
+            done || true
+            cat /tmp/diag.txt
+            if [ "$C1" -ne 0 ]; then exit "$C1"; fi
+            exit "$C2"
 
       - name: Upload instrumentation reports
         if: failure()
@@ -98,4 +126,6 @@ jobs:
           path: |
             app/build/outputs/androidTest-results/
             app/build/reports/androidTests/
+            privacy/build/outputs/androidTest-results/
+            privacy/build/reports/androidTests/
           if-no-files-found: ignore
