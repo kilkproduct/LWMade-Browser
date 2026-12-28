@@ -3,8 +3,6 @@ package com.lwmade.browser.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateLongAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -38,8 +36,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -467,12 +467,25 @@ private fun queryDisplayName(context: android.content.Context, uri: Uri): String
 @Composable
 private fun animatedCount(target: Long): Long {
     val reduced = rememberReducedMotion()
-    val animated by animateLongAsState(
-        targetValue = target,
-        animationSpec = tween(durationMillis = if (reduced) 0 else 450),
-        label = "blockingCount",
-    )
-    return animated
+    var current by remember { mutableLongStateOf(target) }
+    LaunchedEffect(target) {
+        if (reduced) {
+            current = target
+            return@LaunchedEffect
+        }
+        val from = current
+        if (from == target) return@LaunchedEffect
+        val start = withFrameMillis { it }
+        while (true) {
+            val elapsed = withFrameMillis { it } - start
+            val fraction = (elapsed / 450f).coerceIn(0f, 1f)
+            val eased = 1f - (1f - fraction) * (1f - fraction)
+            current = from + ((target - from) * eased).toLong()
+            if (fraction >= 1f) break
+        }
+        current = target
+    }
+    return current
 }
 
 @Composable
