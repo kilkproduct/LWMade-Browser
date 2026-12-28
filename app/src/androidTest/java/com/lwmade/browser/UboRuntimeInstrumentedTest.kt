@@ -42,6 +42,43 @@ class UboRuntimeInstrumentedTest {
                 ready,
             )
 
+            // Verdicts need a real tab: tabId -1 takes uBO's
+            // behind-the-scene path, which upstream deliberately never
+            // blocks by default. Syncing a tab dispatches
+            // tabs.onCreated/onCommitted to the background page exactly
+            // as real browsing does.
+            val tabKey = "ubo-test-tab"
+            val testTab = ExtensionRuntime.TabSnap(
+                key = tabKey,
+                url = "https://example.com/",
+                title = "Example",
+                loading = false,
+            )
+            runtime.syncTabs(listOf(testTab))
+            runtime.onTabPageStarted(tabKey, "https://example.com/")
+
+            // Tab events are dispatched asynchronously, and allow
+            // verdicts are cached — so poll with sacrificial probe URLs
+            // (distinct initiator = distinct cache key) until the
+            // per-tab verdict path answers, then assert canonically.
+            var tabPathLive = false
+            var probeAttempt = 0
+            val verdictDeadline = System.currentTimeMillis() + 60_000
+            while (!tabPathLive && System.currentTimeMillis() < verdictDeadline) {
+                // Re-sync in case another component's tab sync removed ours.
+                runtime.syncTabs(listOf(testTab))
+                tabPathLive = runtime.shouldBlock(
+                    url = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+                    initiatorUrl = "https://example.com/?ubo-probe=${probeAttempt++}",
+                    type = ResourceType.SCRIPT,
+                    isMainFrame = false,
+                    method = "GET",
+                    tabKey = tabKey,
+                )
+                if (!tabPathLive) Thread.sleep(250)
+            }
+            assertTrue("uBO per-tab verdict path never answered", tabPathLive)
+
             // EasyList (bundled) blocks Google's ad script...
             assertTrue(
                 "expected uBO to block pagead2.googlesyndication.com",
@@ -51,7 +88,7 @@ class UboRuntimeInstrumentedTest {
                     type = ResourceType.SCRIPT,
                     isMainFrame = false,
                     method = "GET",
-                    tabKey = null,
+                    tabKey = tabKey,
                 ),
             )
             // ...and EasyPrivacy blocks Google Analytics.
@@ -63,7 +100,7 @@ class UboRuntimeInstrumentedTest {
                     type = ResourceType.SCRIPT,
                     isMainFrame = false,
                     method = "GET",
-                    tabKey = null,
+                    tabKey = tabKey,
                 ),
             )
             // First-party script is allowed.
@@ -75,7 +112,7 @@ class UboRuntimeInstrumentedTest {
                     type = ResourceType.SCRIPT,
                     isMainFrame = false,
                     method = "GET",
-                    tabKey = null,
+                    tabKey = tabKey,
                 ),
             )
 

@@ -231,6 +231,35 @@ object FingerprintShield {
 
     var OrigPC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
     if (OrigPC) {
+      // Blink dispatches handler attributes through its internal registry,
+      // populated by the PROTOTYPE setter; an own-property accessor on the
+      // instance does not reliably intercept on real platform objects (the
+      // assignment reaches Blink's setter and the raw listener fires). Patch
+      // the prototype setter once instead: every assignment is wrapped
+      // before Blink stores it.
+      try {
+        var iceHandlerDesc = Object.getOwnPropertyDescriptor(OrigPC.prototype, 'onicecandidate');
+        if (iceHandlerDesc && typeof iceHandlerDesc.set === 'function' && iceHandlerDesc.configurable) {
+          var origIceHandlerSet = iceHandlerDesc.set;
+          Object.defineProperty(OrigPC.prototype, 'onicecandidate', {
+            configurable: true,
+            enumerable: iceHandlerDesc.enumerable,
+            get: iceHandlerDesc.get,
+            set: function (fn) {
+              if (typeof fn !== 'function' || fn.__lwmadeFpWrapped) {
+                return origIceHandlerSet.call(this, fn);
+              }
+              var userFn = fn;
+              var wrappedHandler = function (ev) {
+                if (candidateAllowed(ev)) { return userFn.apply(this, arguments); }
+              };
+              wrappedHandler.__lwmadeFpWrapped = true;
+              return origIceHandlerSet.call(this, wrappedHandler);
+            }
+          });
+        }
+      } catch (e) {}
+
       var patchPC = function (pc) {
         try {
           var origAdd = pc.addEventListener.bind(pc);
@@ -243,23 +272,6 @@ object FingerprintShield {
             }
             return origAdd.apply(pc, arguments);
           };
-        } catch (e) {}
-        try {
-          var currentHandler = null;
-          Object.defineProperty(pc, 'onicecandidate', {
-            configurable: true,
-            enumerable: true,
-            get: function () { return currentHandler; },
-            set: function (fn) {
-              if (typeof fn === 'function') {
-                currentHandler = function (ev) {
-                  if (candidateAllowed(ev)) { return fn.apply(this, arguments); }
-                };
-              } else {
-                currentHandler = fn;
-              }
-            }
-          });
         } catch (e) {}
         try {
           var origSetLocal = pc.setLocalDescription.bind(pc);
