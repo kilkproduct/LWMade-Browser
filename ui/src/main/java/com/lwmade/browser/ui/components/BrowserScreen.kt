@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -267,7 +266,7 @@ private fun BrowserToolbar(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { viewModel.toggleBookmark() }) {
                     Icon(
-                        if (isBookmarked) Icons.Default.Star else Icons.Default.StarBorder,
+                        Icons.Default.Star,
                         contentDescription = if (isBookmarked) "Remove bookmark" else "Bookmark this page",
                         tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     )
