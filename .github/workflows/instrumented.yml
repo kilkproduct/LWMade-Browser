@@ -71,6 +71,30 @@ jobs:
           cd ..
           find app/src/main/jniLibs -name 'liblwmade_core.so' -print
 
+      # Compile + package both test APKs in a plain step first: failures here
+      # (Kotlin compile errors, native-lib packaging) are reported to the job
+      # summary immediately instead of being masked by an emulator boot.
+      - name: Compile and package instrumented tests
+        run: |
+          set +e
+          ./gradlew :app:assembleDebugAndroidTest :privacy:assembleDebugAndroidTest --stacktrace > /tmp/compile.log 2>&1
+          CODE=$?
+          echo "COMPILE_EXIT=$CODE"
+          {
+            echo "## Instrumented test compile/package"
+            echo "EXIT=$CODE"
+            grep -E "^e: |error:|FAILED|What went wrong" -A 6 /tmp/compile.log | head -n 120
+            echo ""
+            echo '```'
+            tail -n 30 /tmp/compile.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -E "^e: " /tmp/compile.log | head -n 8 | while IFS= read -r line; do
+            clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-180)
+            echo "::error title=Compile::$clean"
+          done
+          exit $CODE
+
       - name: Run emulator tests (app navigation + privacy JNI), dump diagnostics
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -82,17 +106,19 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           script: |
+            set +e
             SUMMARY="${GITHUB_STEP_SUMMARY:-/tmp/summary.md}"
+            C1=0; C2=0
             {
               echo "## App connected tests (native bundled)"
-              ./gradlew :app:connectedDebugAndroidTest --stacktrace > /tmp/app-test.log 2>&1; C1=$?
+              ./gradlew :app:connectedDebugAndroidTest --stacktrace > /tmp/app-test.log 2>&1 || C1=$?
               echo "APP_GRADLE_EXIT=$C1"
               tail -n 50 /tmp/app-test.log
               echo ""
               echo "## Privacy JNI connected tests"
               mkdir -p privacy/src/main/jniLibs/x86_64
               cp app/src/main/jniLibs/x86_64/liblwmade_core.so privacy/src/main/jniLibs/x86_64/
-              ./gradlew :privacy:connectedDebugAndroidTest --stacktrace > /tmp/privacy-test.log 2>&1; C2=$?
+              ./gradlew :privacy:connectedDebugAndroidTest --stacktrace > /tmp/privacy-test.log 2>&1 || C2=$?
               echo "PRIVACY_GRADLE_EXIT=$C2"
               tail -n 80 /tmp/privacy-test.log
               echo ""
