@@ -99,6 +99,7 @@ class ExtensionRuntime(
     @Volatile private var bgWebView: WebView? = null
     @Volatile private var engineDiag: String = "pending"
     @Volatile private var engineDiagAtMs: Long = 0L
+    @Volatile private var engineDiagStartedMs: Long = 0L
     private val engineDiagInFlight = AtomicBoolean(false)
     @Volatile private var manifestJson: JSONObject? = null
     @Volatile private var messagesJson: JSONObject? = null
@@ -821,7 +822,9 @@ class ExtensionRuntime(
         if (webView in retiredWebViews) return
         val now = System.currentTimeMillis()
         if (now - engineDiagAtMs < ENGINE_DIAG_INTERVAL_MS) return
+        if (engineDiagInFlight.get() && now - engineDiagStartedMs < 15_000L) return
         engineDiagAtMs = now
+        engineDiagStartedMs = now
         if (!engineDiagInFlight.compareAndSet(false, true)) return
         mainHandler.post {
             if (webView in retiredWebViews || bgWebView !== webView) {
@@ -1817,9 +1820,11 @@ class ExtensionRuntime(
         // window.__lwmadeDiag and is read back by refreshEngineDiag().
         private val ENGINE_DIAG_KICK = """
             (function(){
+              window.__lwmadeDiag='stage0 origin='+location.origin+' href='+location.href;
               var run=function(){
                 return import(location.origin + '/js/static-net-filtering.js').then(function(m){
                   var snfe=m.default;
+                  window.__lwmadeDiag='stage1 buckets='+(snfe.bitsToBucket?snfe.bitsToBucket.size:'?')+' notReady='+snfe.notReady;
                   return import(location.origin + '/js/filtering-context.js').then(function(fm){
                     var FC=fm.FilteringContext;
                     var U='https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js';
