@@ -271,17 +271,15 @@ class ExtensionRuntime(
         alarmJobs.values.forEach { it.cancel() }
         alarmJobs.clear()
         portPairs.clear()
-        // Ask content scripts to shut down their ports, then unregister.
+        // Ask content scripts to shut down their ports. Document-start
+        // registrations stay in place (androidx.webkit 1.12 has no removal
+        // API); the content bridge drops all messages while disabled, and
+        // injections re-connect cleanly when the runtime restarts.
         val preparedSnapshot = synchronized(preparedTabs) { preparedTabs.values.toList() }
         preparedSnapshot.forEach { prepared ->
             val webView = tabWebViewProvider?.invoke(prepared.tabKey)
             if (webView != null) {
                 webView.evaluateJavascript("try{window.vAPI&&vAPI.messaging&&vAPI.messaging.shutdown()}catch(e){}", null)
-                prepared.docStartToken?.let { token ->
-                    runCatching { WebViewCompat.removeDocumentStartJavaScript(webView, token) }
-                }
-                prepared.docStartToken = null
-                prepared.docStartOk = false
             }
         }
         val webView = bgWebView
@@ -717,7 +715,7 @@ class ExtensionRuntime(
 
         if (bridge.context == BridgeContext.CONTENT) {
             val expectedNonce = bridge.tabKey?.let { nonceByTabKey[it] }
-            if (kind !in contentKindAllowlist || request.optString("nonce") != expectedNonce) {
+            if (!running.get() || kind !in contentKindAllowlist || request.optString("nonce") != expectedNonce) {
                 if (requestId != null) reply(bridge, requestId, null, "forbidden")
                 return
             }

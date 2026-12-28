@@ -17,13 +17,13 @@ enum class ApiSupport {
 data class ApiCapability(val api: String, val support: ApiSupport, val notes: String)
 
 /**
- * The capability matrix (mirrored in docs/EXTENSIONS.md).
+ * The capability matrix for the folder-installed (legacy dispatcher) path;
+ * mirrored in docs/EXTENSIONS.md. The bundled uBlock Origin runtime
+ * (ExtensionRuntime) has its own, wider surface documented there.
  *
- * Android System WebView has no extension runtime: there is no background
- * page host, no `chrome.webRequest` hook into Chromium's network stack,
- * and no isolated-world content scripts. Capabilities below mark what is
- * genuinely built on supported APIs (files, JSON, evaluateJavascript,
- * the browser's own interceptor) versus what must stay unsupported.
+ * On this path there is no background-page host and no extension-controlled
+ * webRequest hook; capabilities mark what is genuinely built on supported
+ * APIs (files, JSON, evaluateJavascript) versus what stays unsupported.
  */
 object ExtensionCapabilities {
     val matrix: List<ApiCapability> = listOf(

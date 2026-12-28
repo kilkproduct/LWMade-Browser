@@ -58,10 +58,10 @@ object ChromeStorageArea {
     }
 
     private fun valueSize(value: Any?): Long = when (value) {
-        null -> 4 // "null"
-        is String -> value.toByteArray(Charsets.UTF_8).size + 2 // quotes
+        null -> 4L // "null"
+        is String -> value.toByteArray(Charsets.UTF_8).size.toLong() + 2L // quotes
         is Number, is Boolean -> value.toString().length.toLong()
-        is JSONObject, is JSONArray -> value.toString().toByteArray(Charsets.UTF_8).size
-        else -> value.toString().toByteArray(Charsets.UTF_8).size
+        is JSONObject, is JSONArray -> value.toString().toByteArray(Charsets.UTF_8).size.toLong()
+        else -> value.toString().toByteArray(Charsets.UTF_8).size.toLong()
     }
 }
