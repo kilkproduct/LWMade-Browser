@@ -11,7 +11,7 @@ import com.lwmade.browser.privacy.UrlUtils
  * 1. scheme (`ws/wss` → WEBSOCKET),
  * 2. main-frame flag (→ DOCUMENT),
  * 3. `X-Requested-With` header (→ XML_HTTP_REQUEST),
- * 4. `Accept` header (`text/css` → STYLESHEET, `image/*` → IMAGE, …),
+ * 4. `Accept` header (`text/css` gives STYLESHEET, an image Accept gives IMAGE, …),
  * 5. URL path extension as a last resort.
  *
  * Rules restricted to a specific `$type` therefore match approximately.

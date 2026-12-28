@@ -2,8 +2,8 @@ package com.lwmade.browser.browser
 
 import android.graphics.Bitmap
 import android.net.Uri
-import android.net.http.SslErrorHandler
-import android.webkit.SslError
+import android.webkit.SslErrorHandler
+import android.net.http.SslError
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse

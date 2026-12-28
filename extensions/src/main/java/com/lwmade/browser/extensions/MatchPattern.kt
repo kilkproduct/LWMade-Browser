@@ -5,8 +5,7 @@ package com.lwmade.browser.extensions
  *
  * - scheme: `http`, `https`, `ws`, `wss`, `file`, or `*` (matches http/https/ws/wss)
  * - host: `*` (any), `*.example.com` (subdomains incl. the bare domain), or exact
- * - path: begins with `/`; `*` is a wildcard. Missing host/path defaults apply
- *   (`*://*/*` style tolerance): no path means `/*`.
+ * - path: begins with `/`; `*` is a wildcard. A missing path defaults to any path.
  *
  * `<all_urls>` matches any http/https/ws/wss URL.
  * Invalid patterns return null from [create] instead of matching loosely.
