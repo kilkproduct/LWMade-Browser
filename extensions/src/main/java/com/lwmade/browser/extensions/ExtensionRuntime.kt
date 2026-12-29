@@ -225,6 +225,16 @@ class ExtensionRuntime(
                     }.ifEmpty { "empty" }
                 }
                 val selfieLen = snap.opt("selfie")?.toString()?.length ?: -1
+                // Probe results persist via the storage bridge and survive
+                // bg reloads; retain the furthest progress host-side.
+                val storedDiag = snap.optString("__lwmadeDiag", "")
+                if (storedDiag.isNotEmpty()) {
+                    val cur = engineDiag
+                    val better = diagRank(storedDiag) > diagRank(cur) ||
+                        (storedDiag.startsWith("script=") && cur.startsWith("script=") &&
+                            storedDiag.length > cur.length)
+                    if (better) engineDiag = storedDiag.take(700)
+                }
                 "storeN=${snap.length()} lists=$counts selfieLen=$selfieLen"
             }.getOrDefault("storeInfo=unavailable")
             refreshEngineDiag()
@@ -1844,6 +1854,12 @@ class ExtensionRuntime(
               var stamp = function(s) {
                 window.__lwmadeDiag = s;
                 window.__lwmadeDiagAt = Date.now();
+                try {
+                  if ( window.browser && browser.storage && browser.storage.local ) {
+                    var r = browser.storage.local.set({ __lwmadeDiag: s }, function() {});
+                    if ( r && r.catch ) { r.catch(function() {}); }
+                  }
+                } catch (e) {}
               };
               stamp('stage0 origin='+location.origin+' href='+location.href);
               var run=function(){
