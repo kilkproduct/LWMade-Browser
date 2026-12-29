@@ -15,7 +15,7 @@ use jni::sys::{jint, jlong, jstring};
 use jni::JNIEnv;
 
 use crate::engine::FilterEngine;
-use crate::rule::ResourceType;
+use crate::rule::{ResourceType, RuleCategory};
 
 fn run<T>(f: impl FnOnce() -> T, default: T) -> T {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(default)
@@ -67,14 +67,16 @@ pub extern "system" fn Java_com_lwmade_browser_privacy_RustFilterEngine_nativeDe
     }
 }
 
-/// `nativeLoadRules(handle: Long, text: String): String`
+/// `nativeLoadRules(handle: Long, text: String, category: Int): String`
 /// Returns `loaded=<n>;exceptions=<n>;cosmetic=<n>;unsupported=<n>;invalid=<n>`.
+/// `category` is a `RuleCategory` code (0 ads, 1 trackers, 2 other).
 #[no_mangle]
 pub extern "system" fn Java_com_lwmade_browser_privacy_RustFilterEngine_nativeLoadRules(
     mut env: JNIEnv,
     _this: JObject,
     handle: jlong,
     text: JString,
+    category: jint,
 ) -> jstring {
     let text = match env.get_string(&text) {
         Ok(s) => String::from(s),
@@ -83,7 +85,7 @@ pub extern "system" fn Java_com_lwmade_browser_privacy_RustFilterEngine_nativeLo
     let summary = run(
         || match engine_mut(handle) {
             Some(engine) => {
-                let s = engine.load_filter_list(&text);
+                let s = engine.load_filter_list_classified(&text, RuleCategory::from_code(category));
                 format!(
                     "loaded={};exceptions={};cosmetic={};unsupported={};invalid={}",
                     s.network_rules, s.exception_rules, s.cosmetic_rules, s.unsupported_rules, s.invalid_lines
@@ -153,6 +155,36 @@ pub extern "system" fn Java_com_lwmade_browser_privacy_RustFilterEngine_nativeBl
     handle: jlong,
 ) -> jlong {
     run(|| engine_ref(handle).map_or(0, |e| e.stats().blocked as jlong), 0)
+}
+
+/// `nativeBlockedAdsCount(handle: Long): Long`
+#[no_mangle]
+pub extern "system" fn Java_com_lwmade_browser_privacy_RustFilterEngine_nativeBlockedAdsCount(
+    _env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+) -> jlong {
+    run(|| engine_ref(handle).map_or(0, |e| e.stats().blocked_ads as jlong), 0)
+}
+
+/// `nativeBlockedTrackersCount(handle: Long): Long`
+#[no_mangle]
+pub extern "system" fn Java_com_lwmade_browser_privacy_RustFilterEngine_nativeBlockedTrackersCount(
+    _env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+) -> jlong {
+    run(|| engine_ref(handle).map_or(0, |e| e.stats().blocked_trackers as jlong), 0)
+}
+
+/// `nativeBlockedOtherCount(handle: Long): Long`
+#[no_mangle]
+pub extern "system" fn Java_com_lwmade_browser_privacy_RustFilterEngine_nativeBlockedOtherCount(
+    _env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+) -> jlong {
+    run(|| engine_ref(handle).map_or(0, |e| e.stats().blocked_other as jlong), 0)
 }
 
 /// `nativeExceptionCount(handle: Long): Long`

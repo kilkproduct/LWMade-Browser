@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -21,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,7 +53,7 @@ fun DownloadsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
 
         if (downloads.isEmpty()) {
             EmptyState(
-                icon = { Icon(Icons.Default.KeyboardArrowDown, contentDescription = null) },
+                icon = { Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(34.dp)) },
                 title = "No downloads yet",
                 body = "Files you download are handled by Android's Download Manager and appear here with their progress.",
             )
@@ -65,6 +67,7 @@ fun DownloadsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                     onOpen = { viewModel.openDownload(record) },
                     onDelete = { viewModel.deleteDownload(record) },
                 )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
             }
         }
     }
@@ -111,10 +114,17 @@ private fun DownloadRow(record: DownloadRecord, onOpen: () -> Unit, onDelete: ()
             } else {
                 null
             }
-            LinearProgressIndicator(
-                progress = { progress ?: 0f },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            )
+            if (progress != null) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+            } else {
+                // Unknown total size: indeterminate instead of an empty bar stuck at 0%.
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+            }
         }
     }
 }

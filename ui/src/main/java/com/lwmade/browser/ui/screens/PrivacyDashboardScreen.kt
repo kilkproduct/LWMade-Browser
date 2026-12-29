@@ -3,6 +3,8 @@ package com.lwmade.browser.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,12 +13,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -31,8 +36,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,16 +53,23 @@ import com.lwmade.browser.ui.viewmodel.BrowserViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.InputStream
+import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 @Composable
-fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
+fun PrivacyDashboardScreen(
+    viewModel: BrowserViewModel,
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit = {},
+) {
     val settings by viewModel.settings.collectAsState()
     val stats by viewModel.engineStats.collectAsState()
     val ruleCount by viewModel.ruleCount.collectAsState()
     val filterLists by viewModel.filterLists.collectAsState()
+    val blocking by viewModel.blockingUi.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -69,9 +83,9 @@ fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                 val imported = withContext(Dispatchers.IO) {
                     runCatching {
                         val name = queryDisplayName(context, uri) ?: "Imported list"
-                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                            ?: error("empty file")
-                        require(bytes.size <= 12 * 1024 * 1024) { "file too large (12 MB cap)" }
+                        val bytes = context.contentResolver.openInputStream(uri)?.use {
+                            readBounded(it, MAX_IMPORT_BYTES)
+                        } ?: error("empty file")
                         name to bytes.toString(Charsets.UTF_8)
                     }
                 }
@@ -90,14 +104,39 @@ fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
         ) {
             // --- Engine status -------------------------------------------------
-            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            // Tonal panel (no shadow-hoisting card): status icon + label, then
+            // one definition row per counter. Counts stay scannable without a
+            // hero-metric template.
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ),
+            ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Tracker & ad blocking", style = MaterialTheme.typography.titleMedium)
+                    val blockingActive = viewModel.engineAvailable && settings.blockingEnabled
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (blockingActive) Icons.Default.CheckCircle else Icons.Default.Info,
+                            contentDescription = null,
+                            tint = if (blockingActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            },
+                        )
+                        Text(
+                            "Tracker & ad blocking",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(start = 12.dp),
+                        )
+                    }
                     if (!viewModel.engineAvailable) {
                         Text(
-                            "Filter engine unavailable: this build has no native library " +
-                                "(liblwmade_core.so), so no requests are being blocked. " +
-                                "See docs/BUILDING.md for the Rust Android build steps.",
+                            "Ad blocking isn't available in this build, so ads and trackers " +
+                                "may load. Browsing continues normally, and statistics are " +
+                                "unavailable rather than shown as zero.",
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(top = 8.dp),
@@ -109,26 +148,54 @@ fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(top = 8.dp),
                         )
+                        TextButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.padding(top = 4.dp),
+                        ) { Text("Open Settings") }
                     } else {
+                        val blockingUi = blocking
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            HeroStat(
+                                value = blockingUi.sessionAds,
+                                label = "Ads blocked",
+                                modifier = Modifier.weight(1f),
+                            )
+                            HeroStat(
+                                value = blockingUi.sessionTrackers,
+                                label = "Trackers blocked",
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                         Text(
-                            "$ruleCount rules loaded · ${stats.checked} requests checked this session · " +
-                                "${stats.blocked} blocked · ${stats.exceptions} allowed by exception rule.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(top = 8.dp),
+                            "$ruleCount rules from your lists are active.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp),
                         )
+                        StatRow("Requests checked", blockingUi.sessionChecked)
+                        StatRow("Other blocked", blockingUi.sessionOther)
+                        StatRow("Allowed by exception rule", blockingUi.sessionExceptions)
+                        if (blockingUi.lifetimeAds > 0 || blockingUi.lifetimeTrackers > 0) {
+                            val fmt = NumberFormat.getIntegerInstance()
+                            Text(
+                                "All time: ${fmt.format(blockingUi.lifetimeAds)} ads · " +
+                                    "${fmt.format(blockingUi.lifetimeTrackers)} trackers blocked",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        }
                     }
                 }
             }
 
             // --- Filter lists ---------------------------------------------------
+            SectionHeader("Filter lists")
             Text(
-                "Filter lists",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp),
-            )
-            Text(
-                "Lists are downloaded only when you add them here. You can inspect every source URL below.",
+                "Block ads and trackers with lists you choose. Nothing downloads until you tap Add.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -136,7 +203,7 @@ fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
 
             if (filterLists.isEmpty()) {
                 Text(
-                    "No filter lists yet — blocking rules come from lists you add.",
+                    "No filter lists yet. Blocking rules come from lists you add.",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 )
@@ -187,9 +254,13 @@ fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
             }
 
             Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Button(onClick = { showAddDialog = true }) { Text("Add from URL…") }
+                Button(
+                    onClick = { showAddDialog = true },
+                    shape = MaterialTheme.shapes.medium,
+                ) { Text("Add from URL…") }
                 OutlinedButton(
                     onClick = { importLauncher.launch(arrayOf("text/plain", "text/*")) },
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.padding(start = 8.dp),
                 ) { Text("Import file…") }
             }
@@ -219,32 +290,10 @@ fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
             }
 
             // --- Fingerprinting ---------------------------------------------------
-            Text(
-                "Fingerprinting defenses",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 4.dp),
-            )
-            Text(
-                "Only defenses Android System WebView actually supports are claimed. " +
-                    "Unsupported surfaces are listed as unsupported — see docs/PRIVACY.md.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
+            SectionHeader("Device fingerprinting")
             FingerprintPolicy.defenses(viewModel.privacyConfig()).forEach { defense ->
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            defense.area,
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        AssistChip(
-                            onClick = {},
-                            label = { Text(defense.status.name.lowercase().replaceFirstChar { it.uppercase() }) },
-                        )
-                    }
+                    Text(defense.area, style = MaterialTheme.typography.titleSmall)
                     Text(
                         defense.detail,
                         style = MaterialTheme.typography.bodySmall,
@@ -254,14 +303,10 @@ fun PrivacyDashboardScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
             }
 
             // --- Clear data ---------------------------------------------------------
-            Text(
-                "Your data",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp),
-            )
+            SectionHeader("Your data")
             OutlinedButton(
                 onClick = { showClearDialog = true },
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.padding(horizontal = 16.dp),
             ) { Text("Clear browsing data…") }
             Text(
@@ -393,7 +438,10 @@ private fun ClearDataDialog(
 @Composable
 private fun CheckRow(label: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onChecked(!checked) }
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(checked = checked, onCheckedChange = onChecked)
@@ -410,6 +458,91 @@ private fun queryDisplayName(context: android.content.Context, uri: Uri): String
     }
     return null
 }
+
+/**
+ * Smoothly counts toward [target]. Jumps instantly when the user has asked
+ * Android to minimize animation, or when the change is huge (e.g. first
+ * load of lifetime totals) so numbers never sweep through nonsense values.
+ */
+@Composable
+private fun animatedCount(target: Long): Long {
+    val reduced = rememberReducedMotion()
+    var current by remember { mutableLongStateOf(target) }
+    LaunchedEffect(target) {
+        if (reduced) {
+            current = target
+            return@LaunchedEffect
+        }
+        val from = current
+        if (from == target) return@LaunchedEffect
+        val start = withFrameMillis { it }
+        while (true) {
+            val elapsed = withFrameMillis { it } - start
+            val fraction = (elapsed / 450f).coerceIn(0f, 1f)
+            val eased = 1f - (1f - fraction) * (1f - fraction)
+            current = from + ((target - from) * eased).toLong()
+            if (fraction >= 1f) break
+        }
+        current = target
+    }
+    return current
+}
+
+@Composable
+private fun HeroStat(value: Long, label: String, modifier: Modifier = Modifier) {
+    val displayed = animatedCount(value)
+    Column(modifier = modifier) {
+        Text(
+            NumberFormat.getIntegerInstance().format(displayed),
+            style = MaterialTheme.typography.titleLarge,
+        )
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun StatRow(label: String, value: Long) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            NumberFormat.getIntegerInstance().format(animatedCount(value)),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}
+
+/**
+ * Reads at most [maxBytes] from [input] and fails beyond that, instead of
+ * loading an arbitrarily large user-picked file into memory first and
+ * checking its size afterwards.
+ */
+private fun readBounded(input: InputStream, maxBytes: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(64 * 1024)
+    var total = 0
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        total += read
+        require(total <= maxBytes) { "file too large (12 MB cap)" }
+        out.write(buffer, 0, read)
+    }
+    return out.toByteArray()
+}
+
+private const val MAX_IMPORT_BYTES = 12 * 1024 * 1024
 
 private val DATE_FORMAT = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
 

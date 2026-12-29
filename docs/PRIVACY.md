@@ -52,17 +52,18 @@ On by default (security feature; disabling removes a real protection). Implement
 
 ## Fingerprinting defenses
 
-Implemented **only** where WebView exposes a supported API. No JavaScript is injected into pages, and nothing is randomised per-load (randomisation would increase uniqueness). The in-app dashboard mirrors this table (`FingerprintPolicy`).
+Two layers: native settings where WebView exposes an API, and — when fingerprint defenses are on — a document-start script (`FingerprintShield`, androidx.webkit) that filters *readbacks* only (what a site can read out of canvas/WebGL/WebRTC), never the displayed rendering. Nothing is randomised per-load (that would increase uniqueness): canvas noise is seeded per site and position, so repeat visits to the same site read consistently. JS-level filtering is detectable by a determined site, so those rows are **Partial**, never **Supported**. The in-app dashboard mirrors this table (`FingerprintPolicy`).
 
 | Surface | Status | Detail |
 |---|---|---|
 | Third-party cookies | **Supported** | Blocked by default (`CookieManager.setAcceptThirdPartyCookies(false)`), toggleable |
 | Site permissions (geo/camera/mic/notifications/…) | **Supported** | Denied by default (`PermissionPolicy`); geolocation setting also off under fingerprint protection |
-| Canvas / WebGL / AudioContext readout | **Unsupported** | No WebView API exists; Brave's Chromium farbling cannot be ported. Sites can still fingerprint these. |
-| Screen size, DPR, hardwareConcurrency, deviceMemory, fonts | **Unsupported** | Renderer reports real device values; no override API |
+| Canvas & graphics (WebGL readback) | **Partial** (defenses on) | `getImageData`/`toDataURL`/`toBlob`/`readPixels` results are perturbed by a site-seeded ±1 per channel. Displayed pixels are untouched. AudioContext fingerprinting is **not** covered, and wrapped prototypes are detectable — hence Partial, not Supported. **Unsupported** with defenses off. |
+| Installed fonts | **Partial** (defenses on) | Rendered-text pixels are altered like other graphics, but text-width metrics still leak the font list; WebView has no font allowlist. **Unsupported** with defenses off. |
+| Screen size, DPR, hardwareConcurrency, deviceMemory | **Unsupported** | Renderer reports real device values; no override API |
 | User-Agent | **Partial** | Default WebView UA kept (contains device model + WebView version). Not spoofed by default because UA lies break sites and fingerprint worse |
 | Timezone / locale | **Unsupported** | OS values, no WebView override |
-| WebRTC local IPs | **Partial/Unsupported** | Depends on WebView build; no toggle exposed. Assume exposed unless your build documents mDNS obfuscation |
+| WebRTC local IPs | **Partial** | With defenses on, private-address (RFC1918/link-local/ULA) ICE candidates are filtered from `icecandidate` events, local SDP and `getStats()`. Public (srflx) and relay candidates pass, so during a call a site can still learn your public IP — no browser setting can prevent that without a relay. With defenses off, local addresses may be exposed depending on the WebView build. |
 
 You can measure your exposure with EFF Cover Your Tracks or amiunique.org in a tab. Expect this browser to look like a typical Android WebView client on the unsupported rows — that is the honest state of the platform, and the dashboard says so in-app.
 

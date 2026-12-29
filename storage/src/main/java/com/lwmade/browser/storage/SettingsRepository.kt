@@ -1,15 +1,24 @@
 package com.lwmade.browser.storage
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 
-private val Context.settingsDataStore by preferencesDataStore(name = "settings")
+// A corrupted preferences file must never crash startup: fall back to the
+// privacy-protective defaults instead of throwing CorruptionException into
+// every collector of [SettingsRepository.settings].
+private val Context.settingsDataStore by preferencesDataStore(
+    name = "settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
@@ -46,6 +55,48 @@ data class AppSettings(
     val confirmDownloads: Boolean = false,
 )
 
+/**
+ * Persistent lifetime blocking counters (all-time totals shown in the
+ * privacy dashboard). [checked] counts requests the engine examined;
+ * [ads]/[trackers]/[other] split blocked requests by list category;
+ * [extensionBlocked] counts requests blocked by enabled extensions
+ * (e.g. the bundled uBlock Origin) rather than by the built-in engine.
+ *
+ * Session data lives in the engine/ViewModel; this type is the persisted
+ * base that session deltas are added to. See `deltaSince`.
+ */
+data class BlockingTotals(
+    val checked: Long = 0,
+    val ads: Long = 0,
+    val trackers: Long = 0,
+    val other: Long = 0,
+    val exceptions: Long = 0,
+    val extensionBlocked: Long = 0,
+) {
+    /** This snapshot minus [since], saturated at zero per counter. */
+    fun deltaSince(since: BlockingTotals): BlockingTotals = BlockingTotals(
+        checked = (checked - since.checked).coerceAtLeast(0),
+        ads = (ads - since.ads).coerceAtLeast(0),
+        trackers = (trackers - since.trackers).coerceAtLeast(0),
+        other = (other - since.other).coerceAtLeast(0),
+        exceptions = (exceptions - since.exceptions).coerceAtLeast(0),
+        extensionBlocked = (extensionBlocked - since.extensionBlocked).coerceAtLeast(0),
+    )
+
+    operator fun plus(other: BlockingTotals): BlockingTotals = BlockingTotals(
+        checked = checked + other.checked,
+        ads = ads + other.ads,
+        trackers = trackers + other.trackers,
+        other = this.other + other.other,
+        exceptions = exceptions + other.exceptions,
+        extensionBlocked = extensionBlocked + other.extensionBlocked,
+    )
+
+    companion object {
+        val ZERO = BlockingTotals()
+    }
+}
+
 /** DataStore-backed [AppSettings] persistence (local file only, no sync). */
 class SettingsRepository(context: Context) {
     private val dataStore = context.applicationContext.settingsDataStore
@@ -67,6 +118,27 @@ class SettingsRepository(context: Context) {
             restoreTabsOnStartup = prefs[RESTORE_TABS] ?: true,
             confirmDownloads = prefs[CONFIRM_DOWNLOADS] ?: false,
         )
+    }
+
+    /** Lifetime blocking totals (all-time dashboard counters). */
+    val blockingTotals: Flow<BlockingTotals> = dataStore.data.map { prefs ->
+        BlockingTotals(
+            checked = prefs[STATS_CHECKED] ?: 0,
+            ads = prefs[STATS_ADS] ?: 0,
+            trackers = prefs[STATS_TRACKERS] ?: 0,
+            other = prefs[STATS_OTHER] ?: 0,
+            exceptions = prefs[STATS_EXCEPTIONS] ?: 0,
+            extensionBlocked = prefs[STATS_EXTENSION] ?: 0,
+        )
+    }
+
+    suspend fun saveBlockingTotals(totals: BlockingTotals) = edit {
+        this[STATS_CHECKED] = totals.checked
+        this[STATS_ADS] = totals.ads
+        this[STATS_TRACKERS] = totals.trackers
+        this[STATS_OTHER] = totals.other
+        this[STATS_EXCEPTIONS] = totals.exceptions
+        this[STATS_EXTENSION] = totals.extensionBlocked
     }
 
     /** URLs of non-private tabs, persisted for restore on next launch. */
@@ -109,5 +181,11 @@ class SettingsRepository(context: Context) {
         val RESTORE_TABS = booleanPreferencesKey("restore_tabs")
         val CONFIRM_DOWNLOADS = booleanPreferencesKey("confirm_downloads")
         val RESTORE_TAB_URLS = stringPreferencesKey("restore_tab_urls_json")
+        val STATS_CHECKED = longPreferencesKey("blocking_checked")
+        val STATS_ADS = longPreferencesKey("blocking_ads")
+        val STATS_TRACKERS = longPreferencesKey("blocking_trackers")
+        val STATS_OTHER = longPreferencesKey("blocking_other")
+        val STATS_EXCEPTIONS = longPreferencesKey("blocking_exceptions")
+        val STATS_EXTENSION = longPreferencesKey("blocking_extension")
     }
 }

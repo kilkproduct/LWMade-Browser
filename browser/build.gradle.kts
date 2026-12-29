@@ -31,6 +31,7 @@ dependencies {
     api(project(":privacy"))
     api(project(":storage"))
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.webkit)
     implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(libs.junit)

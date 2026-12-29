@@ -21,6 +21,10 @@ data class TabState(
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
     val blockedCount: Int = 0,
+    /** Main-frame load failure for this tab, or null when the last load succeeded. */
+    val loadError: String? = null,
+    /** Bumped when the tab's WebView must be recreated (renderer died). */
+    val webViewGeneration: Int = 0,
     val desktopMode: Boolean = false,
     val createdAtEpochMs: Long = System.currentTimeMillis(),
 ) {

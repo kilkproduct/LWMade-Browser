@@ -1,71 +1,160 @@
-# Extensions: Manifest V2 compatibility layer
+# Extensions
 
-Android System WebView has **no extension runtime**. This project therefore implements a capability-based MV2 compatibility layer: each `chrome.*` API is either really implemented on supported Android APIs, implemented with documented reductions, or returns a clear named error. **Full Chrome MV2 compatibility is not claimed** and must not be until conformance testing (below) supports it.
+LWMade Browser runs two distinct extension paths. They share the same
+install storage and manager, but not the same runtime:
 
-## Supported / partial / unsupported matrix
+1. **Bundled uBlock Origin** — pre-installed, runs in a real background-page
+   host (below). This is the extension the app ships and the one the
+   Extensions screen toggles.
+2. **User-installed extensions** — installed from a local folder, served by
+   the older capability dispatcher (content scripts + `storage.local`
+   only). Extensions that declare a background page/scripts are still
+   rejected at install on this path.
 
-Mirrors `ExtensionCapabilities.matrix` in code and the in-app Extensions screen.
+## Bundled uBlock Origin
+
+- **Version**: uBlock Origin 1.57.2 (GPL-3.0), assembled into
+  `app/src/main/assets/ubo/ublock-origin-1.57.2.zip` with upstream's own
+  `tools/make-chromium.sh` steps and filter-list assets from
+  `github.com/uBlockOrigin/uAssets`. Upstream's `LICENSE.txt` ships inside
+  the package. To upgrade: replace the zip, bump `BundledExtension.VERSION`
+  and `ASSET_PATH`.
+- **Install**: extracted on first launch to
+  `files/extensions/ublock-origin/` with zip-slip/size guards. The
+  extension's `storage/` directory (its settings) survives package
+  replacement and app updates; reinstall only happens when the bundled
+  install stamp changes. If the user removes it in the Extensions screen,
+  a tombstone prevents silent reinstallation. At install, `assets.json`
+  is rewritten so lists that ship locally are fetched only from the
+  package (upstream CDN/remote URLs would be mixed-content/CORS-blocked
+  on the synthetic https origin and stall boot); missing `!#include`
+  fragments get empty placeholders so their including lists still load.
+- **Runtime**: the background page (`background.html`) runs in a hidden
+  dedicated WebView served from `https://lwmade.ubo/` (files read from the
+  installed package). A shim injected at document-start provides the
+  callback-style `chrome.*` surface; calls cross the `__lwmadeHost`
+  Android bridge, and host events are pushed back via `evaluateJavascript`.
+  Content scripts register as document-start scripts in each tab WebView
+  (page-started injection fallback on WebViews without that feature).
+- **Request blocking**: the browser's interception path asks the runtime
+  for a verdict after the built-in Rust engine allows a request. Verdicts
+  come from uBO's own `webRequest.onBeforeRequest` listeners (with their
+  URL/type filters) and are memoized in a bounded cache. While uBO boots,
+  its own suspend semantics are mirrored (subresources held, main frames
+  allowed); if the background page never comes up the host fails open
+  after a startup window rather than breaking browsing. Extension blocks
+  are counted separately in Settings/Privacy statistics — never merged
+  into the ads/trackers categories, which come only from classified
+  filter lists in the Rust engine.
+- **Storage**: `chrome.storage.local` is backed by
+  `storage/chrome-storage.json` inside the extension directory (atomic
+  writes). Values over ~1 MB serialized (uBO's compiled/selfie caches)
+  are acknowledged but not persisted — the page-side IndexedDB fast
+  cache still holds them for the session, and a cold boot simply
+  recompiles from the bundled lists. Persisting them made every
+  whole-store rewrite quadratic at boot and stalled first startup. `storage.sync`, `storage.managed`, and `storage.session` are
+  deliberately absent — uBO feature-detects them and runs local-only.
+
+### Supported in the bundled runtime
+
+| API | Behaviour |
+|---|---|
+| `chrome.storage.local` (get/set/remove/clear/getBytesInUse, onChanged) | ✅ Real, persisted |
+| `chrome.alarms` (create/get/getAll/clear/clearAll/onAlarm) | ✅ Real, persisted definitions, coroutine-scheduled |
+| `chrome.tabs` (get/query/create/update/remove/reload/sendMessage/executeScript/insertCSS/removeCSS/connect, events) | ✅ Real against the browser's tab model. `executeScript`/`insertCSS` are main-frame only (`frameId != 0` returns empty/error honestly) |
+| `chrome.windows` | ⚠️ Single window (id 1); `create` opens a browser tab |
+| `chrome.webNavigation` (onCommitted/onCompleted/onDOMContentLoaded/onCreatedNavigationTarget never fires, getFrame/getAllFrames) | ⚠️ Main-frame events from page callbacks; frame info for frame 0 only |
+| `chrome.webRequest` onBeforeRequest | ✅ Blocking decisions from uBO's listeners, URL/type filters honoured in the shim |
+| `chrome.webRequest` onCompleted/onErrorOccurred | ⚠️ Listener registration accepted; completion events are main-frame only (subresource lifecycle is not observable in WebView). onHeadersReceived/onBeforeRedirect are accepted but never fired (response headers/redirects can't be modified from `shouldInterceptRequest`) |
+| `chrome.webRequest.filterResponseData` | ❌ Absent — uBO feature-detects it (`canFilterResponseData`) and disables response-body filtering. HTML/text filtering is therefore off; network + cosmetic + scriptlet filtering still work |
+| `chrome.runtime` (getManifest/getURL/getMessage/reload/connect/messaging ports) | ✅ Real; ports routed between background and content contexts |
+| `chrome.i18n` | ✅ English messages from the bundled `_locales/en` |
+| `chrome.browserAction` | ⚠️ Badge/icon/title calls recorded; no toolbar surface shows them and `onClicked` never fires (no popup host — see below) |
+| `chrome.contextMenus` | ⚠️ Model maintained; no UI surface to click items in this release |
+| `chrome.privacy` (networkPredictionEnabled, webRTCIPHandlingPolicy, hyperlinkAuditingEnabled) | ⚠️ Values stored and read back; only some map to WebView settings |
+| `chrome.commands` | ⚠️ Event exists (uBO requires it to load) but no keyboard shortcuts are surfaced, so it never fires |
+| Declarative `content_scripts` | ✅ document-start (or page-start fallback), main world (no isolated world exists in WebView), all frames via document-start registration where supported |
+
+### Not hosted (honest gaps)
+
+- **Popup and dashboard/options pages are not hosted.** The browser-action
+  button has no surface in this release, so `popup-fenix.html`,
+  `dashboard.html`, and the logger/incpector UIs are unreachable. Network
+  blocking, cosmetic filtering, scriptlets, and settings persistence —
+  the parts that run without those pages — work. This is a limitation of
+  the current UI, not a broken promise: nothing pretends a popup exists.
+- **Subframe scriptlet/CSS injection** beyond the main frame depends on
+  WebView build support for document-start scripts in all frames;
+  otherwise main-frame only.
+- **Cosmetic filtering timing**: with the page-started fallback (old
+  WebViews), uBO's content script lands after the page's own early scripts
+  may have run — expect an occasional flash before hidden elements are
+  removed. Document-start registration removes that flash where available.
+
+## User-installed extensions (legacy dispatcher)
+
+Extensions installed from a folder are validated (`ExtensionManager`):
+MV2 only, manifest ≤ 512 KiB, package ≤ 25 MiB, canonical-path traversal
+checks, and **background page/scripts are rejected** with
+`BackgroundUnsupported` — only the bundled extension runs its background
+page. For accepted extensions the dispatcher implements:
 
 | API | Status | Behaviour |
 |---|---|---|
-| `chrome.storage.local` (get/set/remove/clear) | ✅ Supported | Per-extension isolated JSON file (`<ext>/storage/storage.json`), size-capped, atomic writes |
-| `chrome.storage.sync` | ❌ Unsupported | Explicit error: no sync backend exists by design |
-| `chrome.storage.session` | ❌ Unsupported | Explicit error |
-| `chrome.runtime.getManifest` | ✅ Supported | Returns the parsed manifest subset as JSON |
-| `chrome.runtime.sendMessage` / `onMessage` | ❌ Unsupported | No background runtime exists on WebView |
-| `chrome.extension.getURL` | ⚠️ Partial | Returns the `extension://<id>/<path>` string; WebView cannot load it, navigation fails openly |
-| `chrome.tabs.query` | ⚠️ Partial | Active tab only; URL/title withheld unless `tabs` permission held; no enumeration of other tabs |
+| `chrome.storage.local` (get/set/remove/clear) | ✅ Supported | Per-extension isolated JSON file, size-capped, atomic writes |
+| `chrome.storage.sync` / `session` | ❌ Unsupported | Explicit error |
+| `chrome.runtime.getManifest` | ✅ Supported | Parsed manifest subset as JSON |
+| `chrome.runtime.sendMessage` / `onMessage` | ❌ Unsupported | No page-hosted background on this path |
+| `chrome.tabs.query` | ⚠️ Partial | Active tab only; URL/title withheld unless `tabs` permission held |
 | `chrome.tabs.create` / `tabs.update` | ❌ Unsupported | Extensions cannot create/navigate tabs |
-| `chrome.webRequest` | ❌ Unsupported | WebView exposes no such hook. The browser's own filter engine is separate and not extension-controlled |
-| `browser_action.default_popup` / `setPopup` | ⚠️ Partial | Popup HTML can render via a UI `PopupHost` (stub interface in 0.1.0 — no host wired, so calls currently fail explicitly with "No popup host available") |
-| Declarative `content_scripts` | ⚠️ Partial | Injected via `evaluateJavascript` on matched pages with matching host permission; **main world** (no isolated world); `document_start` on page-start, `document_end`/`document_idle` on page-finish. `all_frames` is parsed but only the main frame is injected in 0.1.0 |
-| `chrome.permissions.contains` | ✅ Supported | Query against installed manifest |
-| `chrome.permissions.request` | ❌ Unsupported | Permissions are fixed at install time |
-| Background scripts/page | ❌ Unsupported | Extensions declaring them are **rejected at install** with `BackgroundUnsupported` |
-| `chrome.i18n`, `contextMenus`, `notifications`, others | ❌ Unsupported | Named errors |
+| `chrome.webRequest` | ❌ Unsupported | The Rust engine and the bundled uBO runtime are the blocking paths; folder extensions get neither |
+| `browser_action.default_popup` | ⚠️ Partial | Parsed; no popup host is wired, so rendering fails explicitly |
+| Declarative `content_scripts` | ⚠️ Partial | Injected via `evaluateJavascript` on matched pages with matching host permission; **main world**; `document_start` on page-start, `document_end`/`idle` on page-finish; main frame only |
+| `chrome.permissions.contains` | ✅ Supported | Queries the installed manifest |
+| `chrome.permissions.request` | ❌ Unsupported | Fixed at install time |
+| Background scripts/page | ❌ Rejected at install | See above |
+| `chrome.i18n`, `contextMenus`, `notifications`, others | ❌ Named errors | |
 
-Every dispatcher call is permission-checked and enablement-checked; unknown/disabled extensions and missing arguments produce `ApiResult.Error` values, never fake successes.
+Every dispatcher call is permission-checked and enablement-checked;
+unknown/disabled extensions produce `ApiResult.Error` values, never fake
+successes.
 
 ## Manifest parsing
 
-`ManifestParser` accepts MV2 only:
+`ManifestParser` accepts MV2 only: `manifest_version` must be `2`;
+`name`/`version` required; `permissions`, `optional_permissions`,
+`content_scripts[]` (patterns validated via `MatchPattern`, `run_at`
+restricted to the three standard values), `browser_action.default_popup`,
+`background.{scripts,page}` (parsed; rejected on the folder path, allowed
+for the bundled package), `description`, `icons`. Host permissions are
+match patterns (`<all_urls>`, `*://*.example.com/*`, …) matched by
+`MatchPattern`; invalid patterns are rejected at parse time.
 
-- `manifest_version` must be `2` (3 → `UnsupportedManifestVersion(3)`, missing → version 0 error)
-- `name`, `version` required (version charset restricted)
-- `permissions`, `optional_permissions`, `content_scripts[]` (matches validated via `MatchPattern`, `run_at` restricted to the three standard values), `browser_action.default_popup`, `background.{scripts,page}` (parsed, then rejected), `description`, `icons`
+## Installation & lifecycle
 
-Host permissions are patterns (`<all_urls>`, `*://*.example.com/*`, …) matched by `MatchPattern` (scheme/host/path with `*` wildcards; `<all_urls>` = http/https/ws/wss). Invalid patterns are rejected at parse time.
+1. Extensions screen → **Install from folder…** (SAF tree picker) for
+   user extensions; uBlock Origin needs no action.
+2. Validation: manifest exists/parses, package-size and path-safety
+   preflight over the whole tree, background rejection (folder path).
+3. Files land in `files/extensions/<id>/`; metadata persists in
+   `files/extensions/extensions.json`. Install → enabled by default →
+   toggle (the bundled runtime starts/stops with the toggle) → remove
+   (files + isolated storage deleted).
 
-## Installation
-
-1. Extensions screen → **Install from folder…** (SAF tree picker).
-2. The tree is copied to a cache dir, then `ExtensionManager.install` validates:
-   - `manifest.json` exists, ≤ 512 KiB, parses as MV2
-   - no background scripts/page (rejected)
-   - total package ≤ 25 MiB; every file's canonical path stays inside the destination (traversal/symlink-escape check)
-3. Package is copied to `files/extensions/<uuid>/`; metadata (manifest JSON, enabled flag, install time) persists in `files/extensions/extensions.json`.
-
-Nothing installs from the network in 0.1.0; there is no Web Store client and no sideload-from-URL path. That is deliberate: untrusted packages require the validation above plus an explicit user gesture.
-
-## Permissions
-
-Requested permissions are listed on the extension card before/after install. Enforcement points:
-
-- Content-script injection requires URL match **and** host permission (`ExtensionManifest.hasHostAccess`).
-- `chrome.tabs.query` redacts URL/title without `tabs`.
-- `chrome.storage.*` is inherently per-extension (directory isolation); no cross-extension reads exist.
-- Optional permissions are stored/displayed; granting them at runtime is unsupported.
-
-## Lifecycle
-
-Install → enabled by default → toggle enabled/disabled (disabled extensions: no injection, API calls error) → remove (files + isolated storage deleted). State persists across restarts (`extensions.json`).
-
-## Extension development
-
-Write a normal MV2 extension folder (no-zip needed): `manifest.json` with `manifest_version: 2`, no `background` (yet), content scripts with explicit `matches`, and host permissions for those matches. Use only Supported/Partial APIs above; feature-detect by handling the dispatcher's error returns. There is no `chrome.*` JavaScript shim injected into extension pages in 0.1.0 — extension *pages* (popups/background) are not a hosted environment yet, so the dispatcher is exercised by the manager/tests and future page hosting, not by page JS today. That gap is stated plainly rather than papered over with a fake shim.
+Nothing installs from the network; there is no Web Store client and no
+sideload-from-URL path. That is deliberate: untrusted packages require
+the validation above plus an explicit user gesture.
 
 ## Compatibility testing
 
-- JVM unit tests: `ManifestParserTest`, `MatchPatternTest`, `ExtensionStorageAndApiTest` (storage isolation, dispatcher supported/unsupported behaviour, install rejection of MV3/background, lifecycle).
-- The matrix above must be updated in the same change as any `ExtensionCapabilities` edit; the in-app screen renders from the same source list.
-- Future conformance work: a corpus of real-world MV2 extensions with per-API pass/fail tracking. Until that exists, treat "MV2 compatible" as "MV2-shaped, capability-documented", nothing more.
+- JVM unit tests: `ManifestParserTest`, `MatchPatternTest`,
+  `ExtensionStorageAndApiTest` (storage isolation, dispatcher behaviour,
+  install rejection of MV3/background, lifecycle),
+  `ChromeStorageAreaTest` (bundled-runtime storage semantics).
+- Instrumented: `UboRuntimeInstrumentedTest` boots the bundled runtime on
+  the API 35 emulator and asserts real verdicts (blocks
+  `pagead2.googlesyndication.com` and `google-analytics.com` from the
+  bundled lists, allows first-party scripts, fails open when disabled).
+- When a capability changes, update this document in the same change.
+  Treat "MV2 compatible" as "MV2-shaped, capability-documented" until a
+  broader conformance corpus exists.

@@ -15,6 +15,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.semantics.semantics
+import com.lwmade.browser.ui.screens.EmptyState
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.ArrowForward
@@ -48,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -99,6 +108,56 @@ fun BrowserScreen(
                 WebViewHost(viewModel = viewModel, tab = activeTab)
             }
 
+            // Main-frame load failure: cover WebView's blank error page with a
+            // readable explanation and a retry action.
+            val loadError = activeTab?.loadError
+            if (loadError != null && activeTab?.loading == false) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(32.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .background(MaterialTheme.colorScheme.errorContainer, androidx.compose.foundation.shape.CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(32.dp),
+                        )
+                    }
+                    Text(
+                        "Couldn't load this page",
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.padding(top = 16.dp),
+                    )
+                    Text(
+                        loadError,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                    Button(
+                        onClick = { viewModel.reloadOrStop() },
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.padding(end = 8.dp),
+                        )
+                        Text("Retry")
+                    }
+                }
+            }
+
             fullscreen?.let { state ->
                 AndroidView(
                     factory = { context -> (state.view.parent as? ViewGroup)?.removeView(state.view); state.view },
@@ -113,8 +172,11 @@ fun BrowserScreen(
 private fun WebViewHost(viewModel: BrowserViewModel, tab: TabState) {
     val context = LocalContext.current
     val containerRef = remember { mutableStateOf<FrameLayout?>(null) }
+    // Match the WebView's own background to the theme surface so a new tab /
+    // still-loading page does not flash a stark white slab in dark mode.
+    val surfaceColor = MaterialTheme.colorScheme.surface.toArgb()
 
-    LaunchedEffect(tab.id) {
+    LaunchedEffect(tab.id, tab.webViewGeneration) {
         // Attach download listener + run any navigation queued before the
         // WebView existed (e.g. restore / open-bookmark on a fresh tab).
         val webView = viewModel.webViewFor(tab.id)
@@ -137,12 +199,14 @@ private fun WebViewHost(viewModel: BrowserViewModel, tab: TabState) {
             FrameLayout(ctx).also { frame ->
                 containerRef.value = frame
                 val webView = viewModel.webViewFor(tab.id)
+                webView.setBackgroundColor(surfaceColor)
                 (webView.parent as? ViewGroup)?.removeView(webView)
                 frame.addView(webView)
             }
         },
         update = { frame ->
             val webView = viewModel.webViewFor(tab.id)
+            webView.setBackgroundColor(surfaceColor)
             if (webView.parent !== frame) {
                 (webView.parent as? ViewGroup)?.removeView(webView)
                 frame.removeAllViews()
@@ -158,27 +222,27 @@ private fun WebViewHost(viewModel: BrowserViewModel, tab: TabState) {
 
 @Composable
 private fun EmptyTabsState(viewModel: BrowserViewModel) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text("No open tabs", style = MaterialTheme.typography.headlineSmall)
-        Text(
-            "Open a tab to start browsing. Nothing is recorded for private tabs.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(vertical = 12.dp),
-        )
-        Button(onClick = { viewModel.newTab(isPrivate = false) }) { Text("New tab") }
-        OutlinedButton(
-            onClick = { viewModel.newTab(isPrivate = true) },
-            modifier = Modifier.padding(top = 8.dp),
-        ) {
-            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
-            Text("New private tab")
-        }
-    }
+    EmptyState(
+        icon = { Icon(Icons.Default.List, contentDescription = null, modifier = Modifier.size(34.dp)) },
+        title = "No open tabs",
+        body = "Open a tab to start browsing. Nothing is recorded for private tabs.",
+        action = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Button(
+                    onClick = { viewModel.newTab(isPrivate = false) },
+                    shape = MaterialTheme.shapes.medium,
+                ) { Text("New tab") }
+                OutlinedButton(
+                    onClick = { viewModel.newTab(isPrivate = true) },
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.padding(top = 8.dp),
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
+                    Text("New private tab")
+                }
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -248,18 +312,25 @@ private fun BrowserToolbar(
                     )
                 }
                 if (tab.isPrivate) {
-                    Icon(
-                        Icons.Default.Lock,
-                        contentDescription = "Private tab",
-                        tint = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
-                    Text(
-                        "Private",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.padding(start = 4.dp),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .semantics(mergeDescendants = true) {},
+                    ) {
+                        Icon(
+                            Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            "Private",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
+                    }
                 }
             }
 
@@ -289,10 +360,12 @@ private fun BrowserToolbar(
                         fun close() { menuExpanded = false }
                         DropdownMenuItem(
                             text = { Text("New tab") },
+                            leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
                             onClick = { close(); viewModel.newTab(isPrivate = false) },
                         )
                         DropdownMenuItem(
                             text = { Text("New private tab") },
+                            leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
                             onClick = { close(); viewModel.newTab(isPrivate = true) },
                         )
                         DropdownMenuItem(
@@ -306,7 +379,13 @@ private fun BrowserToolbar(
                                         putExtra(Intent.EXTRA_SUBJECT, tab.title)
                                         putExtra(Intent.EXTRA_TEXT, tab.url)
                                     }
-                                    context.startActivity(Intent.createChooser(send, "Share page"))
+                                    // No handler installed (or chooser blocked): say so
+                                    // instead of crashing into the void.
+                                    try {
+                                        context.startActivity(Intent.createChooser(send, "Share page"))
+                                    } catch (e: Exception) {
+                                        viewModel.showMessage("No app can share this page")
+                                    }
                                 }
                             },
                         )
@@ -317,10 +396,12 @@ private fun BrowserToolbar(
                         HorizontalDivider()
                         DropdownMenuItem(
                             text = { Text("Bookmarks") },
+                            leadingIcon = { Icon(Icons.Default.Star, contentDescription = null) },
                             onClick = { close(); onOpenDestination(Destination.BOOKMARKS) },
                         )
                         DropdownMenuItem(
                             text = { Text("History") },
+                            leadingIcon = { Icon(Icons.Default.DateRange, contentDescription = null) },
                             onClick = { close(); onOpenDestination(Destination.HISTORY) },
                         )
                         DropdownMenuItem(
@@ -330,6 +411,7 @@ private fun BrowserToolbar(
                         )
                         DropdownMenuItem(
                             text = { Text("Extensions") },
+                            leadingIcon = { Icon(Icons.Default.AddCircle, contentDescription = null) },
                             onClick = { close(); onOpenDestination(Destination.EXTENSIONS) },
                         )
                         DropdownMenuItem(
@@ -339,10 +421,12 @@ private fun BrowserToolbar(
                         )
                         DropdownMenuItem(
                             text = { Text("Settings") },
+                            leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
                             onClick = { close(); onOpenDestination(Destination.SETTINGS) },
                         )
                         DropdownMenuItem(
                             text = { Text("About") },
+                            leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
                             onClick = { close(); onOpenDestination(Destination.ABOUT) },
                         )
                     }
@@ -368,28 +452,32 @@ private fun BrowserToolbar(
                 Text(
                     when {
                         !appSettings.blockingEnabled ->
-                            "Ad/tracker blocking is off in Settings."
+                            "Ad and tracker blocking is off. Turn it on in Settings."
                         !viewModel.engineAvailable ->
-                            "Filter engine unavailable: the native library is not present in this build, so no requests are blocked. See Privacy dashboard."
+                            "Protection isn't available in this build, so nothing is being blocked. " +
+                                "See the privacy dashboard for details."
                         tab.blockedCount > 0 ->
-                            "${tab.blockedCount} request(s) blocked in this tab this session."
+                            "${tab.blockedCount} ads and trackers blocked in this tab."
                         else ->
-                            "No requests blocked in this tab yet."
+                            "Nothing blocked in this tab yet."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(vertical = 12.dp),
                 )
                 Text(
-                    "Session: ${engineStats.checked} checked · ${engineStats.blocked} blocked · " +
-                        "${engineStats.exceptions} exceptions",
+                    "${engineStats.checked} requests checked this session · " +
+                        "${engineStats.exceptions} allowed by exception",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(modifier = Modifier.padding(top = 16.dp)) {
-                    Button(onClick = {
-                        privacySheetOpen = false
-                        onOpenDestination(Destination.PRIVACY)
-                    }) { Text("Open privacy dashboard") }
+                    Button(
+                        onClick = {
+                            privacySheetOpen = false
+                            onOpenDestination(Destination.PRIVACY)
+                        },
+                        shape = MaterialTheme.shapes.medium,
+                    ) { Text("Privacy dashboard") }
                 }
             }
         }

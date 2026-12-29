@@ -32,6 +32,7 @@ class WebViewPool(
         webView.webViewClient = viewClient
         webView.webChromeClient = chromeClient
         WebViewConfigurator.configure(webView, configProvider())
+        FingerprintShield.registerIfEnabled(webView, configProvider())
         webView.layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,

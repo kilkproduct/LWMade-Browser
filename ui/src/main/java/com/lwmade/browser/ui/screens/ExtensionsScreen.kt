@@ -15,10 +15,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.AddCircle
-import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,8 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.documentfile.provider.DocumentFile
-import com.lwmade.browser.extensions.ApiSupport
-import com.lwmade.browser.extensions.ExtensionCapabilities
+import com.lwmade.browser.extensions.ExtensionManager
 import com.lwmade.browser.extensions.InstalledExtension
 import com.lwmade.browser.ui.viewmodel.BrowserViewModel
 import kotlinx.coroutines.Dispatchers
@@ -68,17 +67,21 @@ fun ExtensionsScreen(
     val installLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
+                var importDir: File? = null
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
-                        val importDir = File(context.cacheDir, "extension-import-${System.currentTimeMillis()}")
-                        importDir.mkdirs()
-                        copyDocumentTree(context, uri, importDir)
-                        importDir
+                        val dir = File(context.cacheDir, "extension-import-${System.currentTimeMillis()}")
+                        importDir = dir
+                        dir.mkdirs()
+                        copyDocumentTree(context, uri, dir)
+                        dir
                     }
                 }
                 result.onSuccess { dir ->
                     viewModel.installExtensionFromDirectory(dir)
                 }.onFailure {
+                    // Remove the partial copy; a failed import leaves nothing behind.
+                    importDir?.deleteRecursively()
                     viewModel.showMessage("Couldn't read that folder: ${it.message}")
                 }
             }
@@ -94,9 +97,8 @@ fun ExtensionsScreen(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
         ) {
             Text(
-                "Manifest V2 compatibility layer (capability-based). Only the APIs listed " +
-                    "below as Supported/Partial actually work; everything else fails with a " +
-                    "clear error. Full details in docs/EXTENSIONS.md.",
+                "Extensions add features like extra ad blocking. uBlock Origin is included " +
+                    "and already on. You can also install one from a folder.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -104,14 +106,15 @@ fun ExtensionsScreen(
 
             Button(
                 onClick = { installLauncher.launch(null) },
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
                 Text("Install from folder…")
             }
             Text(
-                "Pick the folder containing the extension's manifest.json. It is validated " +
-                    "and copied into app storage; permissions are shown before use.",
+                "Choose the extension's folder. It's checked first, then appears below. " +
+                    "Its permissions are listed on its card.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -121,12 +124,18 @@ fun ExtensionsScreen(
                 EmptyState(
                     icon = { Icon(Icons.Default.AddCircle, contentDescription = null) },
                     title = "No extensions installed",
-                    body = "Extensions you install appear here. You can disable or remove them at any time; " +
-                        "their data stays in isolated per-extension storage.",
+                    body = "Extensions you add appear here. Turn one off or remove it whenever you like; " +
+                        "its settings stay on this device.",
                 )
             } else {
                 extensions.forEach { extension ->
-                    Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
+                    ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -153,29 +162,13 @@ fun ExtensionsScreen(
                                     Icon(Icons.Default.Delete, contentDescription = "Remove extension")
                                 }
                             }
-                            if (extension.manifest.permissions.isNotEmpty()) {
+                            val friendly = friendlyPermissions(extension.manifest.permissions)
+                            if (friendly.isNotEmpty()) {
                                 Text(
-                                    "Permissions: ${extension.manifest.permissions.joinToString(", ")}",
+                                    "Needs permission to: ${friendly.joinToString(", ")}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 8.dp),
-                                )
-                            }
-                            if (extension.manifest.contentScripts.isNotEmpty()) {
-                                Text(
-                                    "Content scripts: ${extension.manifest.contentScripts.size} rule set(s), " +
-                                        "patterns: ${extension.manifest.contentScripts.flatMap { it.matches }.joinToString(", ")}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 4.dp),
-                                )
-                            }
-                            extension.manifest.defaultPopup?.let { popup ->
-                                Text(
-                                    "Popup: $popup (PARTIAL — rendered when the UI host is present)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 4.dp),
                                 )
                             }
                         }
@@ -183,43 +176,9 @@ fun ExtensionsScreen(
                 }
             }
 
-            Text(
-                "Capability matrix",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp),
-            )
-            ExtensionCapabilities.matrix.forEach { capability ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(capability.api, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            capability.notes,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    AssistChip(
-                        onClick = {},
-                        label = {
-                            Text(
-                                when (capability.support) {
-                                    ApiSupport.SUPPORTED -> "Supported"
-                                    ApiSupport.PARTIAL -> "Partial"
-                                    ApiSupport.UNSUPPORTED -> "Unsupported"
-                                },
-                            )
-                        },
-                    )
-                }
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-            }
-
             TextButton(onClick = onOpenPrivacy, modifier = Modifier.padding(16.dp)) {
-                Text("Extension data and privacy notes are covered in the developer docs (docs/EXTENSIONS.md).")
+                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
+                Text("Privacy dashboard")
             }
         }
     }
@@ -242,10 +201,34 @@ fun ExtensionsScreen(
     }
 }
 
-/** Recursively copies a SAF tree into [destDir] (plain files; symlinks cannot exist in SAF). */
+/** Translates raw manifest permission names into plain-language capabilities. */
+internal fun friendlyPermissions(permissions: List<String>): List<String> = permissions.mapNotNull { permission ->
+    when (permission) {
+        "webRequest", "webRequestBlocking" -> "block ads and trackers on the pages you visit"
+        "<all_urls>", "*://*/*" -> "work on all websites"
+        "storage" -> "save its settings on this device"
+        "tabs" -> "see which tab you're on"
+        "alarms" -> "run scheduled updates"
+        "contextMenus" -> "add items to the page menu"
+        "privacy" -> "respect your privacy settings"
+        "windows" -> "open its own windows"
+        "webNavigation" -> "notice when pages open"
+        "notifications" -> "show notifications"
+        "identity" -> "sign in to its own service"
+        else -> null // Unknown permissions are not advertised to the user.
+    }
+}.distinct()
+
+/**
+ * Recursively copies a SAF tree into [destDir] (plain files; symlinks cannot
+ * exist in SAF). Aborts as soon as the running total passes the installer's
+ * package ceiling, so a huge picked folder cannot fill the cache before
+ * validation ever runs.
+ */
 private fun copyDocumentTree(context: Context, treeUri: Uri, destDir: File): Int {
     val root = DocumentFile.fromTreeUri(context, treeUri) ?: error("unreadable folder")
     var count = 0
+    var totalBytes = 0L
     fun walk(node: DocumentFile, dir: File) {
         dir.mkdirs()
         node.listFiles().forEach { child ->
@@ -255,7 +238,18 @@ private fun copyDocumentTree(context: Context, treeUri: Uri, destDir: File): Int
                 walk(child, File(dir, safeName))
             } else if (child.isFile) {
                 context.contentResolver.openInputStream(child.uri)?.use { input ->
-                    File(dir, safeName).outputStream().use { output -> input.copyTo(output) }
+                    File(dir, safeName).outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            totalBytes += read
+                            require(totalBytes <= ExtensionManager.MAX_PACKAGE_BYTES) {
+                                "extension package exceeds the 25 MB limit"
+                            }
+                            output.write(buffer, 0, read)
+                        }
+                    }
                     count++
                 }
             }

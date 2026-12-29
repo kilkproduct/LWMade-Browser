@@ -3,7 +3,6 @@ package com.lwmade.browser.ui.components
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -26,8 +25,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lwmade.browser.privacy.UrlUtils
 
@@ -53,7 +54,7 @@ fun AddressBar(
     }
 
     val isSecure = UrlUtils.schemeOf(url) == "https"
-    val placeholder = if (url.isBlank()) "Search or enter address" else "Search or enter address"
+    val placeholder = "Search or enter address"
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -66,17 +67,29 @@ fun AddressBar(
                 .weight(1f)
                 .padding(horizontal = 8.dp, vertical = 4.dp)
                 .onFocusChanged { focused = it.isFocused },
-            placeholder = { Text(placeholder) },
+            // One line, ellipsised: on narrow widths the hint otherwise wraps
+            // and inflates the omnibox to twice its intended height.
+            placeholder = {
+                // Explicit opaque color: the default placeholder alpha can drop
+                // below WCAG AA contrast on the tonal container.
+                Text(
+                    placeholder,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
             leadingIcon = {
+                val iconTint = MaterialTheme.colorScheme.onSurfaceVariant
                 when {
-                    url.isBlank() -> Icon(Icons.Default.Search, contentDescription = "Search")
-                    isSecure -> Icon(Icons.Default.Lock, contentDescription = "Secure connection")
+                    url.isBlank() -> Icon(Icons.Default.Search, contentDescription = "Search", tint = iconTint)
+                    isSecure -> Icon(Icons.Default.Lock, contentDescription = "Secure connection", tint = iconTint)
                     UrlUtils.schemeOf(url) == "http" -> Icon(
                         Icons.Default.Warning,
                         contentDescription = "Not secure",
                         tint = MaterialTheme.colorScheme.error,
                     )
-                    else -> Icon(Icons.Default.Search, contentDescription = "Search")
+                    else -> Icon(Icons.Default.Search, contentDescription = "Search", tint = iconTint)
                 }
             },
             trailingIcon = if (focused && text.isNotEmpty()) {
@@ -89,10 +102,17 @@ fun AddressBar(
                 null
             },
             singleLine = true,
-            shape = CircleShape,
+            // Deliberately not a full pill (theme shapes cap rounding at 16dp);
+            // a utility omnibox reads better as a rounded rectangle.
+            shape = MaterialTheme.shapes.large,
+            // Tonal container (not an outlined box): resting state reads as a
+            // recessed field on the toolbar surface; focus lifts one tonal
+            // step and shows the primary border.
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = Color.Transparent,
             ),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(

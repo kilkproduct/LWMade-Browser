@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         viewModel.pauseWebViews()
+        viewModel.flushBlockingStats()
     }
 
     override fun onResume() {

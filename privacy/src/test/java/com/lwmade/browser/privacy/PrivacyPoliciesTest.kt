@@ -20,14 +20,22 @@ class PrivacyPoliciesTest {
     @Test
     fun fingerprintPolicyNeverClaimsUnsupportedDefenses() {
         val defenses = FingerprintPolicy.defenses(PrivacyConfig())
-        // Canvas/WebGL/Audio must be reported unsupported on WebView — faking
-        // protection here would violate spec §17.3 (no fake privacy guarantees).
+        // Canvas/WebGL farbling is JS-level only on WebView, so it must be
+        // reported PARTIAL (never SUPPORTED) — faking full protection would
+        // violate spec §17.3 (no fake privacy guarantees). Screen size has
+        // no hook at all and stays UNSUPPORTED.
         val canvas = defenses.first { it.area.contains("Canvas") }
-        assertEquals(DefenseStatus.UNSUPPORTED, canvas.status)
+        assertEquals(DefenseStatus.PARTIAL, canvas.status)
+        val fonts = defenses.first { it.area.contains("fonts") }
+        assertEquals(DefenseStatus.PARTIAL, fonts.status)
         val screen = defenses.first { it.area.contains("Screen size") }
         assertEquals(DefenseStatus.UNSUPPORTED, screen.status)
         // Every defense must carry an explanation.
         assertTrue(defenses.all { it.detail.isNotBlank() && it.status != null })
+
+        val off = FingerprintPolicy.defenses(PrivacyConfig(fingerprintProtectionEnabled = false))
+        assertEquals(DefenseStatus.UNSUPPORTED, off.first { it.area.contains("Canvas") }.status)
+        assertEquals(DefenseStatus.UNSUPPORTED, off.first { it.area.contains("fonts") }.status)
     }
 
     @Test

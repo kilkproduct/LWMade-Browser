@@ -21,11 +21,15 @@ interface WebViewClientCallbacks {
     fun onPageFinished(url: String, title: String)
     fun onVisitedHistory(url: String, isReload: Boolean)
     fun onBlockedRequest(url: String)
+    /** The bundled extension (uBlock Origin) blocked this request. */
+    fun onExtensionBlockedRequest(url: String) {}
     fun onExceptionRequest(url: String) {}
     fun onReceivedError(url: String, description: String, isMainFrame: Boolean)
     fun onReceivedHttpError(url: String, statusCode: Int, isMainFrame: Boolean) {}
     /** @return true if the scheme was handed off (tel:, mailto:, …). */
     fun onExternalScheme(uri: Uri): Boolean
+    /** The WebView renderer process died; the tab's WebView must be recreated. */
+    fun onRenderProcessGone() {}
 }
 
 /**
@@ -41,7 +45,26 @@ class LwmadeWebViewClient(
     private val filterEngine: FilterEngine,
     private val configProvider: () -> PrivacyConfig,
     private val callbacks: WebViewClientCallbacks,
+    /**
+     * Bundled-extension request verdict, consulted only when the Rust engine
+     * allows a request. Runs on the binder thread; must be thread-safe and
+     * fast (the runtime memoizes verdicts). Null disables the extension path.
+     */
+    private val extensionBlocker: ((url: String, initiatorUrl: String, type: com.lwmade.browser.privacy.ResourceType, isMainFrame: Boolean, method: String) -> Boolean)? = null,
 ) : WebViewClient() {
+
+    /**
+     * URL of the page currently being shown by this tab, learned on the UI
+     * thread (navigation callbacks). [shouldInterceptRequest] runs on a
+     * WebView binder thread where calling any WebView method (including
+     * `view.url`) throws RuntimeException ("A WebView method was called on
+     * thread ... All WebView methods must be called on the same thread"),
+     * which used to crash the app on the first network request of every
+     * page load once the native engine was present. Reading this volatile
+     * field instead is thread-safe and needs no WebView call.
+     */
+    @Volatile
+    private var currentPageUrl: String = ""
 
     @Suppress("DEPRECATION") // pre-API-21 overload; our minSdk is 26, kept for completeness
     override fun shouldInterceptRequest(view: WebView, url: String?): WebResourceResponse? = null
@@ -52,31 +75,50 @@ class LwmadeWebViewClient(
         // Only network schemes are classified; data:/blob:/about: etc. pass through.
         if (scheme !in INTERCEPTABLE_SCHEMES) return null
 
-        val config = configProvider()
-        if (!config.blockingEnabled || !filterEngine.isAvailable) return null
+        // The extension origin is served only inside the hidden background
+        // WebView; user tabs must never load (or be navigated to) it.
+        if (request.url?.host == "lwmade.ubo") return emptyResponse()
 
-        val sourceUrl = view.url ?: ""
+        val config = configProvider()
+        if (!config.blockingEnabled) return null
+
+        // Never touch `view` here: this runs on a binder thread (see above).
+        // Main-frame requests are first-party by definition; subresources are
+        // classified against the last page URL reported on the UI thread.
+        val sourceUrl = if (request.isForMainFrame) url else currentPageUrl
         val type = if (scheme == "ws" || scheme == "wss") {
             com.lwmade.browser.privacy.ResourceType.WEBSOCKET
         } else {
             ResourceTypeInference.infer(url, request.requestHeaders ?: emptyMap(), request.isForMainFrame)
         }
 
-        return when (filterEngine.check(url, sourceUrl, type)) {
-            Decision.BLOCK -> {
-                callbacks.onBlockedRequest(url)
-                emptyResponse()
+        if (filterEngine.isAvailable) {
+            when (filterEngine.check(url, sourceUrl, type)) {
+                Decision.BLOCK -> {
+                    callbacks.onBlockedRequest(url)
+                    return emptyResponse()
+                }
+                Decision.EXCEPTION -> callbacks.onExceptionRequest(url)
+                Decision.ALLOW -> Unit
             }
-            Decision.EXCEPTION -> {
-                callbacks.onExceptionRequest(url)
-                null
-            }
-            Decision.ALLOW -> null
         }
+
+        // Bundled extension gets the final word on requests the Rust engine
+        // allowed (it also applies cosmetic/scriptlet features from content
+        // scripts, which the engine cannot).
+        val blocker = extensionBlocker
+        if (blocker != null &&
+            blocker(url, sourceUrl, type, request.isForMainFrame, request.method ?: "GET")
+        ) {
+            callbacks.onExtensionBlockedRequest(url)
+            return emptyResponse()
+        }
+        return null
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val uri = request.url ?: return true
+        if (UrlUtils.isHttpOrHttps(uri.toString())) currentPageUrl = uri.toString()
         return handleNavigation(uri)
     }
 
@@ -92,6 +134,7 @@ class LwmadeWebViewClient(
      * everything else (file:, content:, javascript:, data:, …) is blocked.
      */
     private fun handleNavigation(uri: Uri): Boolean {
+        if (uri.host == "lwmade.ubo") return true
         return when (uri.scheme?.lowercase()) {
             "http", "https" -> false
             "tel", "mailto", "sms", "intent", "market", "geo" -> callbacks.onExternalScheme(uri)
@@ -100,7 +143,23 @@ class LwmadeWebViewClient(
     }
 
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-        if (url != null && UrlUtils.isHttpOrHttps(url)) callbacks.onPageStarted(url)
+        if (url != null && UrlUtils.isHttpOrHttps(url)) {
+            currentPageUrl = url
+            // Main-world shield install (document-start scripts run in a
+            // world that cannot see the page's RTCPeerConnection).
+            runCatching { FingerprintShield.injectNow(view, configProvider()) }
+            callbacks.onPageStarted(url)
+        }
+    }
+
+    override fun onRenderProcessGone(
+        view: WebView,
+        detail: android.webkit.RenderProcessGoneDetail,
+    ): Boolean {
+        // Handle it (return true) so the app process is not killed with the
+        // renderer; the callback recreates this tab's WebView.
+        callbacks.onRenderProcessGone()
+        return true
     }
 
     override fun onPageFinished(view: WebView, url: String?) {
@@ -111,6 +170,7 @@ class LwmadeWebViewClient(
 
     override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
         if (url != null && UrlUtils.isHttpOrHttps(url)) {
+            currentPageUrl = url
             callbacks.onVisitedHistory(url, isReload)
         }
     }

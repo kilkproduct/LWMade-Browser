@@ -20,19 +20,24 @@ import com.lwmade.browser.browser.WebChromeClientCallbacks
 import com.lwmade.browser.browser.WebViewClientCallbacks
 import com.lwmade.browser.browser.WebViewConfigurator
 import com.lwmade.browser.browser.WebViewPool
+import com.lwmade.browser.extensions.BundledExtension
 import com.lwmade.browser.extensions.ExtensionManager
+import com.lwmade.browser.extensions.ExtensionRuntime
 import com.lwmade.browser.extensions.InstallError
 import com.lwmade.browser.extensions.InstallResult
 import com.lwmade.browser.extensions.InstalledExtension
 import com.lwmade.browser.privacy.EngineStats
+import com.lwmade.browser.privacy.ListClassifier
 import com.lwmade.browser.privacy.PrivacyConfig
 import com.lwmade.browser.storage.AppSettings
+import com.lwmade.browser.storage.BlockingTotals
 import com.lwmade.browser.storage.Bookmark
 import com.lwmade.browser.storage.DownloadRecord
 import com.lwmade.browser.storage.FilterListStore
 import com.lwmade.browser.storage.HistoryEntry
 import com.lwmade.browser.storage.StoredFilterList
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -45,6 +50,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -55,6 +61,25 @@ data class PendingDownload(
     val contentDisposition: String?,
     val mimeType: String?,
     val contentLength: Long,
+)
+
+/**
+ * Blocking counters for the privacy dashboard: this session's engine
+ * activity plus all-time totals (persisted base + unflushed session delta).
+ * Ads/trackers come from classified filter lists; requests blocked by
+ * extensions (the bundled uBlock Origin) are reported separately and are
+ * never relabeled as ads or trackers.
+ */
+data class BlockingUiStats(
+    val sessionChecked: Long = 0,
+    val sessionAds: Long = 0,
+    val sessionTrackers: Long = 0,
+    val sessionOther: Long = 0,
+    val sessionExceptions: Long = 0,
+    val sessionExtensionBlocked: Long = 0,
+    val lifetimeChecked: Long = 0,
+    val lifetimeAds: Long = 0,
+    val lifetimeTrackers: Long = 0,
 )
 
 /** Fullscreen custom view currently shown over the browser (e.g. video). */
@@ -89,6 +114,19 @@ class BrowserViewModel(
 
     private val _ruleCount = MutableStateFlow(0)
     val ruleCount: StateFlow<Int> = _ruleCount.asStateFlow()
+
+    private val _blockingUi = MutableStateFlow(BlockingUiStats())
+    val blockingUi: StateFlow<BlockingUiStats> = _blockingUi.asStateFlow()
+
+    /** Requests blocked by extensions (e.g. bundled uBlock Origin), this session. */
+    internal val extensionBlockedCount = AtomicLong(0)
+
+    // Lifetime blocking totals = persisted base + (session counters - last flushed snapshot).
+    // Guarded by statsLock: refreshes arrive from WebView binder threads.
+    private val statsLock = Any()
+    private var lifetimeBase = BlockingTotals.ZERO
+    private var lastFlushed = BlockingTotals.ZERO
+    @Volatile private var lastFlushAtMs = 0L
 
     val engineAvailable: Boolean get() = deps.filterEngine.isAvailable
 
@@ -139,11 +177,22 @@ class BrowserViewModel(
     init {
         viewModelScope.launch {
             // Restore non-private tabs from the previous session, if enabled.
-            val restoreEnabled = deps.settingsRepository.settings.first().restoreTabsOnStartup
-            if (restoreEnabled) {
-                deps.settingsRepository.tabRestoreUrls.first().forEach { url ->
-                    tabManager.restoreTab(url)
+            // A storage failure here must not crash startup or abort the
+            // fallback below: surface it and continue with a fresh tab.
+            try {
+                val restoreEnabled = deps.settingsRepository.settings.first().restoreTabsOnStartup
+                if (restoreEnabled) {
+                    deps.settingsRepository.tabRestoreUrls.first().forEach { url ->
+                        if (url.isNotBlank()) {
+                            val tab = tabManager.restoreTab(url)
+                            // Queue the load: without this the restored tab's
+                            // WebView is created blank and never navigates.
+                            pendingNavigations[tab.id] = url
+                        }
+                    }
                 }
+            } catch (e: Exception) {
+                showMessage("Couldn't restore your previous tabs")
             }
             if (tabManager.tabs.value.isEmpty()) {
                 tabManager.createTab(isPrivate = false)
@@ -163,10 +212,27 @@ class BrowserViewModel(
             launch {
                 tabManager.activeTabId.collect { syncBookmarkState() }
             }
+            // Mirror tab state into the bundled-extension runtime (uBO sees
+            // created/updated/removed/activated events from flow diffs).
+            launch {
+                tabManager.tabs.collect { list ->
+                    deps.extensionRuntime.syncTabs(
+                        list.map { ExtensionRuntime.TabSnap(it.id, it.url, it.title, it.loading) },
+                    )
+                }
+            }
+            launch {
+                tabManager.activeTabId.collect { deps.extensionRuntime.syncActiveTab(it) }
+            }
             poolReconfigureOnSettingsChange()
         }
+        wireExtensionRuntime()
 
         viewModelScope.launch {
+            runCatching {
+                val persisted = deps.settingsRepository.blockingTotals.first()
+                synchronized(statsLock) { lifetimeBase = persisted }
+            }
             refreshFilterLists()
             reloadEnabledFilterListsIntoEngine()
             refreshEngineStats()
@@ -188,6 +254,7 @@ class BrowserViewModel(
     fun webViewFor(tabId: String): WebView {
         val newlyCreated = pool.peek(tabId) == null
         val webView = pool.getOrCreate(tabId) { clientsFor(tabId) }
+        if (newlyCreated) deps.extensionRuntime.prepareTabWebView(tabId, webView)
         if (tabId !in defaultUserAgents) {
             defaultUserAgents[tabId] = webView.settings.userAgentString
         }
@@ -205,7 +272,8 @@ class BrowserViewModel(
     private fun clientsFor(tabId: String): Pair<LwmadeWebViewClient, LwmadeWebChromeClient> {
         val viewCallbacks = object : WebViewClientCallbacks {
             override fun onPageStarted(url: String) {
-                tabManager.updateTab(tabId) { it.copy(url = url, loading = true, progress = 0) }
+                deps.extensionRuntime.onTabPageStarted(tabId, url)
+                tabManager.updateTab(tabId) { it.copy(url = url, loading = true, progress = 0, loadError = null) }
                 pool.peek(tabId)?.let { webView ->
                     runCatching {
                         deps.contentScriptInjector.injectMatching(webView, url, com.lwmade.browser.extensions.ContentScriptInjector.Phase.START)
@@ -214,6 +282,7 @@ class BrowserViewModel(
             }
 
             override fun onPageFinished(url: String, title: String) {
+                deps.extensionRuntime.onTabPageFinished(tabId, url)
                 val webView = pool.peek(tabId)
                 tabManager.updateTab(tabId) {
                     it.copy(
@@ -238,6 +307,9 @@ class BrowserViewModel(
                         deps.contentScriptInjector.injectMatching(wv, url, com.lwmade.browser.extensions.ContentScriptInjector.Phase.END)
                     }
                 }
+                // Checked counts also move on allowed requests; refresh here
+                // so the dashboard totals track the session without polling.
+                refreshEngineStats()
             }
 
             override fun onVisitedHistory(url: String, isReload: Boolean) {
@@ -249,15 +321,31 @@ class BrowserViewModel(
                 refreshEngineStats()
             }
 
+            override fun onExtensionBlockedRequest(url: String) {
+                tabManager.recordBlocked(tabId)
+                recordExtensionBlock()
+            }
+
             override fun onExceptionRequest(url: String) {
                 refreshEngineStats()
             }
 
             override fun onReceivedError(url: String, description: String, isMainFrame: Boolean) {
                 if (isMainFrame) {
-                    tabManager.updateTab(tabId) { it.copy(loading = false) }
-                    showMessage(description.ifBlank { "Failed to load page" })
+                    val message = description.ifBlank { "Failed to load page" }
+                    // Shown as an in-page error surface for the active tab (see
+                    // BrowserScreen). onPageFinished deliberately does not clear
+                    // this: WebView reports the error first, then finishes with
+                    // its own blank error page. onPageStarted clears it on retry.
+                    tabManager.updateTab(tabId) { it.copy(loading = false, loadError = message) }
+                    if (tabId != activeTabId.value) {
+                        showMessage("A background tab failed to load")
+                    }
                 }
+            }
+
+            override fun onRenderProcessGone() {
+                handleRenderProcessGone(tabId)
             }
 
             override fun onExternalScheme(uri: Uri): Boolean {
@@ -289,6 +377,8 @@ class BrowserViewModel(
             }
 
             override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
+                // Never orphan a previous custom view's callback.
+                if (_fullscreen.value?.view !== view) hideFullscreen()
                 _fullscreen.value = FullscreenState(view, callback)
             }
 
@@ -297,13 +387,41 @@ class BrowserViewModel(
             }
         }
 
-        return LwmadeWebViewClient(deps.filterEngine, { privacyConfig() }, viewCallbacks) to
+        return LwmadeWebViewClient(
+            deps.filterEngine,
+            { privacyConfig() },
+            viewCallbacks,
+            extensionBlocker = { url, initiatorUrl, type, isMainFrame, method ->
+                deps.extensionRuntime.shouldBlock(url, initiatorUrl, type, isMainFrame, method, tabId)
+            },
+        ) to
             LwmadeWebChromeClient(chromeCallbacks)
     }
 
+    /**
+     * The tab's renderer process died (OOM/crash on a heavy page). Destroy
+     * the dead WebView and bump the web-view generation so the host creates
+     * a fresh one and reloads the current URL, instead of the process
+     * being killed with the renderer.
+     */
+    private fun handleRenderProcessGone(tabId: String) {
+        val url = tabs.value.firstOrNull { it.id == tabId }?.url.orEmpty()
+        pool.peek(tabId)?.let { deps.extensionRuntime.retireWebView(it) }
+        pool.destroy(tabId)
+        defaultUserAgents.remove(tabId)
+        if (url.isNotBlank()) pendingNavigations[tabId] = url
+        tabManager.updateTab(tabId) {
+            it.copy(webViewGeneration = it.webViewGeneration + 1, loading = false)
+        }
+    }
+
     fun hideFullscreen() {
-        _fullscreen.value?.callback?.onCustomViewHidden()
+        val state = _fullscreen.value ?: return
+        // Clear state before invoking the callback: onCustomViewHidden()
+        // re-enters via WebChromeClient.onHideCustomView, and clearing first
+        // makes that re-entry a no-op instead of a second callback invocation.
         _fullscreen.value = null
+        state.callback.onCustomViewHidden()
     }
 
     // -- Navigation -----------------------------------------------------------
@@ -315,13 +433,13 @@ class BrowserViewModel(
             showMessage("That address can't be opened")
             return
         }
-        tabManager.updateTab(tab.id) { it.copy(url = resolved, title = "") }
+        tabManager.updateTab(tab.id) { it.copy(url = resolved, title = "", loadError = null) }
         val webView = pool.peek(tab.id)
         if (webView != null) webView.loadUrl(resolved) else pendingNavigations[tab.id] = resolved
     }
 
     fun loadUrlInTab(tabId: String, url: String) {
-        tabManager.updateTab(tabId) { it.copy(url = url, title = "") }
+        tabManager.updateTab(tabId) { it.copy(url = url, title = "", loadError = null) }
         val webView = pool.peek(tabId)
         if (webView != null) webView.loadUrl(url) else pendingNavigations[tabId] = url
     }
@@ -351,8 +469,10 @@ class BrowserViewModel(
     }
 
     fun closeTab(id: String) {
+        pool.peek(id)?.let { deps.extensionRuntime.retireWebView(it) }
         pool.destroy(id)
         defaultUserAgents.remove(id)
+        pendingNavigations.remove(id)
         tabManager.closeTab(id)
         syncBookmarkState()
     }
@@ -519,7 +639,7 @@ class BrowserViewModel(
         viewModelScope.launch {
             runCatching {
                 val manager = deps.appContext.getSystemService(DownloadManager::class.java)
-                if (record.managerId >= 0) manager.remove(record.managerId)
+                if (record.managerId >= 0) manager?.remove(record.managerId)
             }
             deps.downloadRepository.delete(record.id)
             refreshDownloads()
@@ -544,7 +664,7 @@ class BrowserViewModel(
             if (downloads) {
                 val manager = deps.appContext.getSystemService(DownloadManager::class.java)
                 deps.downloadRepository.all().forEach { record ->
-                    if (record.managerId >= 0) runCatching { manager.remove(record.managerId) }
+                    if (record.managerId >= 0) runCatching { manager?.remove(record.managerId) }
                 }
                 deps.downloadRepository.clearAll()
             }
@@ -559,6 +679,78 @@ class BrowserViewModel(
     private fun refreshEngineStats() {
         _engineStats.value = deps.filterEngine.stats()
         _ruleCount.value = deps.filterEngine.ruleCount()
+        publishBlockingUi(counterSnapshot())
+    }
+
+    /** Point-in-time counters: Rust engine totals plus extension blocks. */
+    private fun counterSnapshot(): BlockingTotals {
+        val s = deps.filterEngine.stats()
+        return BlockingTotals(
+            checked = s.checked,
+            ads = s.blockedAds,
+            trackers = s.blockedTrackers,
+            other = s.blockedOther,
+            exceptions = s.exceptions,
+            extensionBlocked = extensionBlockedCount.get(),
+        )
+    }
+
+    /** Called by the extension runtime when an extension blocks a request. */
+    fun recordExtensionBlock() {
+        extensionBlockedCount.incrementAndGet()
+        refreshEngineStats()
+    }
+
+    private fun publishBlockingUi(snapshot: BlockingTotals) {
+        val ui: BlockingUiStats
+        var toPersist: BlockingTotals? = null
+        synchronized(statsLock) {
+            val delta = snapshot.deltaSince(lastFlushed)
+            ui = BlockingUiStats(
+                sessionChecked = snapshot.checked,
+                sessionAds = snapshot.ads,
+                sessionTrackers = snapshot.trackers,
+                sessionOther = snapshot.other,
+                sessionExceptions = snapshot.exceptions,
+                sessionExtensionBlocked = snapshot.extensionBlocked,
+                lifetimeChecked = lifetimeBase.checked + delta.checked,
+                lifetimeAds = lifetimeBase.ads + delta.ads,
+                lifetimeTrackers = lifetimeBase.trackers + delta.trackers,
+            )
+            val now = System.currentTimeMillis()
+            if (delta != BlockingTotals.ZERO && now - lastFlushAtMs >= FLUSH_INTERVAL_MS) {
+                lastFlushed = snapshot
+                lifetimeBase += delta
+                lastFlushAtMs = now
+                toPersist = lifetimeBase
+            }
+        }
+        _blockingUi.value = ui
+        toPersist?.let { totals -> persistBlockingTotals(totals) }
+    }
+
+    /** Persists session blocking deltas into the lifetime totals. Safe to call often. */
+    fun flushBlockingStats() {
+        var toPersist: BlockingTotals? = null
+        synchronized(statsLock) {
+            val snapshot = counterSnapshot()
+            val delta = snapshot.deltaSince(lastFlushed)
+            if (delta != BlockingTotals.ZERO) {
+                lastFlushed = snapshot
+                lifetimeBase += delta
+                lastFlushAtMs = System.currentTimeMillis()
+                toPersist = lifetimeBase
+            }
+        }
+        toPersist?.let { totals -> persistBlockingTotals(totals) }
+        publishBlockingUi(counterSnapshot())
+    }
+
+    private fun persistBlockingTotals(totals: BlockingTotals) {
+        // NonCancellable: flushes triggered from onCleared must still land.
+        viewModelScope.launch(NonCancellable) {
+            runCatching { deps.settingsRepository.saveBlockingTotals(totals) }
+        }
     }
 
     fun refreshFilterLists() {
@@ -574,8 +766,9 @@ class BrowserViewModel(
             }
             withContext(Dispatchers.Default) {
                 deps.filterEngine.clear()
-                for ((_, text) in deps.filterListStore.enabledListTexts()) {
-                    deps.filterEngine.loadRules(text)
+                for (enabled in deps.filterListStore.enabledListsWithText()) {
+                    val category = ListClassifier.categorize(enabled.title, enabled.sourceUrl)
+                    deps.filterEngine.loadRules(enabled.text, category)
                 }
             }
             refreshEngineStats()
@@ -687,12 +880,16 @@ class BrowserViewModel(
     fun setExtensionEnabled(extension: InstalledExtension, enabled: Boolean) {
         viewModelScope.launch {
             deps.extensionManager.setEnabled(extension.id, enabled)
+            if (extension.id == BundledExtension.ID) {
+                deps.extensionRuntime.setEnabled(enabled)
+            }
             refreshExtensions()
         }
     }
 
     fun removeExtension(extension: InstalledExtension) {
         viewModelScope.launch {
+            if (extension.id == BundledExtension.ID) deps.extensionRuntime.setEnabled(false)
             deps.extensionManager.remove(extension.id)
             refreshExtensions()
             showMessage("Extension removed")
@@ -759,7 +956,28 @@ class BrowserViewModel(
     }
 
     override fun onCleared() {
+        deps.extensionRuntime.shutdown()
+        flushBlockingStats()
+        tabs.value.forEach { tab ->
+            pool.peek(tab.id)?.let { deps.extensionRuntime.retireWebView(it) }
+        }
         pool.destroyAll()
+    }
+
+    private fun wireExtensionRuntime() {
+        val runtime = deps.extensionRuntime
+        runtime.tabWebViewProvider = { pool.peek(it) }
+        runtime.tabCreator = { url, active ->
+            val tab = newTab(isPrivate = false, url = url)
+            if (active) selectTab(tab.id)
+        }
+        runtime.tabUpdater = { tabKey, url, active ->
+            if (url != null) loadUrlInTab(tabKey, url)
+            if (active) selectTab(tabKey)
+        }
+        runtime.tabCloser = { closeTab(it) }
+        runtime.tabReloader = { pool.peek(it)?.reload() }
+        runtime.startAsync()
     }
 
     companion object {
@@ -806,5 +1024,8 @@ class BrowserViewModel(
         }
 
         private const val MAX_LIST_BYTES = 12 * 1024 * 1024
+
+        /** Minimum spacing between automatic lifetime-stats writes. */
+        private const val FLUSH_INTERVAL_MS = 30_000L
     }
 }

@@ -3,7 +3,7 @@ package com.lwmade.browser.privacy
 /**
  * JNI implementation of [FilterEngine] backed by `rust-core` (`liblwmade_core.so`).
  *
- * The complete native contract is the eight `native*` functions below; their
+ * The complete native contract is the eleven `native*` functions below; their
  * names must match `rust-core/src/jni_bridge.rs` exactly
  * (`Java_com_lwmade_browser_privacy_RustFilterEngine_native*`).
  * See `docs/adr/0003-jni-boundary.md`.
@@ -46,9 +46,9 @@ class RustFilterEngine : FilterEngine {
     val unavailableReason: String?
         get() = loadError ?: if (isAvailable) null else "native_filter_unavailable"
 
-    override fun loadRules(text: String): LoadStats {
+    override fun loadRules(text: String, category: ListCategory): LoadStats {
         if (!isAvailable) return LoadStats(0, 0, 0, 0, 0)
-        val summary = synchronized(lock) { nativeLoadRules(handle, text) }
+        val summary = synchronized(lock) { nativeLoadRules(handle, text, category.code) }
         return parseLoadSummary(summary)
     }
 
@@ -77,6 +77,9 @@ class RustFilterEngine : FilterEngine {
                 checked = nativeCheckedCount(handle),
                 blocked = nativeBlockedCount(handle),
                 exceptions = nativeExceptionCount(handle),
+                blockedAds = nativeBlockedAdsCount(handle),
+                blockedTrackers = nativeBlockedTrackersCount(handle),
+                blockedOther = nativeBlockedOtherCount(handle),
             )
         }
     }
@@ -99,11 +102,14 @@ class RustFilterEngine : FilterEngine {
 
     private external fun nativeCreate(): Long
     private external fun nativeDestroy(handle: Long)
-    private external fun nativeLoadRules(handle: Long, text: String): String
+    private external fun nativeLoadRules(handle: Long, text: String, category: Int): String
     private external fun nativeCheck(handle: Long, url: String, sourceUrl: String, requestType: Int): Int
     private external fun nativeRuleCount(handle: Long): Int
     private external fun nativeCheckedCount(handle: Long): Long
     private external fun nativeBlockedCount(handle: Long): Long
+    private external fun nativeBlockedAdsCount(handle: Long): Long
+    private external fun nativeBlockedTrackersCount(handle: Long): Long
+    private external fun nativeBlockedOtherCount(handle: Long): Long
     private external fun nativeExceptionCount(handle: Long): Long
     private external fun nativeResetStats(handle: Long)
     private external fun nativeClear(handle: Long)

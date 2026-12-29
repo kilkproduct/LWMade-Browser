@@ -54,14 +54,18 @@ data class FingerprintDefense(
 )
 
 /**
- * Anti-fingerprinting policy for milestone 1.
+ * Anti-fingerprinting policy.
  *
- * Principles (spec §7): only supported APIs are used; no generic JavaScript
- * injection into pages; no per-load randomisation (which would make each
- * visit *more* unique). Brave's Chromium-level protections (canvas/WebGL
- * farbling, renderer patches) cannot be transplanted into System WebView —
- * WebView exposes no hooks for them — so they are reported as UNSUPPORTED
- * rather than faked. See docs/PRIVACY.md for the full table.
+ * Principles (spec §7): protections must be real and honestly labelled.
+ * System WebView has no native canvas/WebGL/WebRTC privacy switches, so
+ * where only JavaScript-level mitigation exists (document-start readback
+ * farbling, ICE candidate filtering in `FingerprintShield`) the surface is
+ * reported PARTIAL, never SUPPORTED: a determined site can detect wrapped
+ * prototypes, and surfaces with no usable hook (screen size, timezone,
+ * text-width font enumeration) stay UNSUPPORTED. Noise is seeded per
+ * origin + position so repeat visits to the same site are consistent —
+ * per-load randomisation would make each visit *more* unique. See
+ * docs/PRIVACY.md for the full table.
  */
 object FingerprintPolicy {
 
@@ -74,46 +78,71 @@ object FingerprintPolicy {
 
         return listOf(
             state(
-                { "Third-party cookies blocked (CookieManager) and site permissions denied by default." },
-                "Third-party cookie and permission settings follow the master toggles only.",
+                { "Third-party cookies are blocked, so sites can't track you across the web. " +
+                    "Sites also can't ask for your camera, microphone, or location." },
+                "These protections are off. Turn on fingerprinting defenses in Settings to enable them.",
             ).copy(area = "Cookies & site permissions"),
             FingerprintDefense(
-                area = "Geolocation",
+                area = "Location",
                 status = if (on) DefenseStatus.SUPPORTED else DefenseStatus.PARTIAL,
                 detail = if (on) {
-                    "WebSettings geolocation disabled; permission prompts denied."
+                    "Sites can't see where you are. Location requests are always denied."
                 } else {
-                    "Geolocation setting follows the master toggle; prompts still denied (PermissionPolicy)."
+                    "Location requests are still denied; the extra protections are off."
                 },
             ),
             FingerprintDefense(
-                area = "Canvas / WebGL / AudioContext fingerprinting",
-                status = DefenseStatus.UNSUPPORTED,
-                detail = "System WebView exposes no API to perturb or block these surfaces. " +
-                    "No JavaScript is injected to fake protection (spec §7).",
+                area = "Canvas & graphics fingerprinting",
+                status = if (on) DefenseStatus.PARTIAL else DefenseStatus.UNSUPPORTED,
+                detail = if (on) {
+                    "Graphics readouts sites collect are slightly altered per site (the same " +
+                        "way on every visit to that site), so your device looks less distinctive. " +
+                        "This only partly helps: determined sites can still detect the alteration, " +
+                        "and audio fingerprinting is not covered."
+                } else {
+                    "Sites get exact graphics readouts while fingerprint defenses are off. " +
+                        "Turn them on in Settings to enable the partial protection."
+                },
             ),
             FingerprintDefense(
-                area = "Screen size, devicePixelRatio, hardwareConcurrency, deviceMemory",
-                status = DefenseStatus.UNSUPPORTED,
-                detail = "Values come from the real device via the renderer; WebView has no override API. " +
-                    "Report your exposure at e.g. amiunique.org / cover your tracks (EFF).",
+                area = "Installed fonts",
+                status = if (on) DefenseStatus.PARTIAL else DefenseStatus.UNSUPPORTED,
+                detail = if (on) {
+                    "Rendered text pixels are altered like other graphics, but sites can still " +
+                        "estimate your installed fonts from text widths. Android offers no font " +
+                        "allowlist for WebView, so this remains partly exposed."
+                } else {
+                    "Sites can enumerate installed fonts while fingerprint defenses are off."
+                },
             ),
             FingerprintDefense(
-                area = "User-Agent string",
+                area = "Screen size & device details",
+                status = DefenseStatus.UNSUPPORTED,
+                detail = "Your screen size and device capabilities are visible to sites. " +
+                    "Android gives this browser no way to hide them.",
+            ),
+            FingerprintDefense(
+                area = "User agent",
                 status = DefenseStatus.PARTIAL,
-                detail = "Default WebView UA is kept (it contains device model + WebView version). " +
-                    "Overriding it would break sites and is not done by default; see docs/PRIVACY.md.",
+                detail = "Sites can see your device model and browser version. Changing this " +
+                    "breaks many websites, so it is left as-is.",
             ),
             FingerprintDefense(
-                area = "Timezone / locale",
+                area = "Timezone & language",
                 status = DefenseStatus.UNSUPPORTED,
-                detail = "Taken from the OS. WebView offers no supported override.",
+                detail = "Sites can see your timezone and language. They come from your phone's settings.",
             ),
             FingerprintDefense(
-                area = "WebRTC local IP exposure",
+                area = "Voice & video chat (WebRTC)",
                 status = DefenseStatus.PARTIAL,
-                detail = "WebView does not expose a mDNS/obfuscation toggle; exposure depends on the WebView build. " +
-                    "Treat as unsupported unless your WebView version documents otherwise.",
+                detail = if (on) {
+                    "Local network addresses in voice/video chat connections are filtered out. " +
+                        "The site can still learn your public IP address during a call — no " +
+                        "browser setting can hide that without a relay service."
+                } else {
+                    "During voice or video chat, a site may learn your local network address. " +
+                        "Turn on fingerprint defenses to filter those out."
+                },
             ),
         )
     }

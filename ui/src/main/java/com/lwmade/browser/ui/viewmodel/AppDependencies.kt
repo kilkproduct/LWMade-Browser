@@ -3,6 +3,7 @@ package com.lwmade.browser.ui.viewmodel
 import android.content.Context
 import com.lwmade.browser.extensions.ContentScriptInjector
 import com.lwmade.browser.extensions.ExtensionManager
+import com.lwmade.browser.extensions.ExtensionRuntime
 import com.lwmade.browser.privacy.FilterEngine
 import com.lwmade.browser.storage.BookmarkRepository
 import com.lwmade.browser.storage.DownloadRepository
@@ -25,6 +26,7 @@ class AppDependencies(
     val filterListStore: FilterListStore,
     val extensionManager: ExtensionManager,
     val contentScriptInjector: ContentScriptInjector,
+    val extensionRuntime: ExtensionRuntime,
 ) {
     val appContext: Context = context.applicationContext
 }
