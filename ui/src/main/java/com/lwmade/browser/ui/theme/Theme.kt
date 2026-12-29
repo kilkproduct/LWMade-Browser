@@ -100,16 +100,15 @@ private val DarkScheme = darkColorScheme(
     scrim = Color(0xFF000000),
 )
 
-// One rounding system for the whole app. Buttons use `medium` (12dp) rather
-// than the Material pill default; panels and cards use `large` (16dp);
-// sheets and dialogs get `extraLarge` (28dp). Nothing goes fully round
-// except avatars, icon medallions, and the snackbar (component defaults).
+// One rounding system for the whole app: about 4dp for buttons, fields, and
+// rows; 8dp for panels and sheets. Nothing is pill-shaped, and nothing is
+// rounded past 8dp except the icon badges and snackbar (component defaults).
 private val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(4.dp),
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(16.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    small = RoundedCornerShape(4.dp),
+    medium = RoundedCornerShape(4.dp),
+    large = RoundedCornerShape(8.dp),
+    extraLarge = RoundedCornerShape(8.dp),
 )
 
 // Deliberate type scale: hierarchy comes from weight steps (Semibold titles,
