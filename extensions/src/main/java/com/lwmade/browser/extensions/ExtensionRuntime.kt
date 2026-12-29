@@ -917,11 +917,33 @@ class ExtensionRuntime(
             bgReady = false
         }
 
-        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-            val uri = request.url ?: return null
-            if (uri.host != HOST) return null
-            return serveExtensionFile(uri.path ?: return null)
+        /**
+         * Only the extension's own origin may load in this WebView. The background
+         * page holds the [Bridge] JavaScript interface, so any navigation to another
+         * origin would expose that interface to foreign content.
+         */
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val uri = request.url
+            return !BackgroundPagePolicy.allows(uri?.scheme, uri?.host)
         }
+
+        /**
+         * Deny by default. The background page is served only from [HOST]; every other
+         * request (remote scripts, fetch, XHR, subframes) gets an empty 404 so the
+         * page cannot reach the network or load foreign content.
+         */
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val uri = request.url
+            if (uri == null || !BackgroundPagePolicy.allows(uri.scheme, uri.host)) return denied()
+            val path = uri.path ?: return denied()
+            return serveExtensionFile(path) ?: denied()
+        }
+
+        private fun denied(): WebResourceResponse =
+            WebResourceResponse(
+                "text/plain", "UTF-8", 404, "Not Found", emptyMap(),
+                ByteArrayInputStream(ByteArray(0)),
+            )
 
         override fun onReceivedError(
             view: WebView,

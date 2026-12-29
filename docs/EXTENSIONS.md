@@ -86,6 +86,7 @@ install storage and manager, but not the same runtime:
   blocking, cosmetic filtering, scriptlets, and settings persistence —
   the parts that run without those pages — work. This is a limitation of
   the current UI, not a broken promise: nothing pretends a popup exists.
+- **No network from the background page.** The background WebView may load only its own `https://lwmade.ubo` files. Remote fetches, XHR, and subframes from it get an empty 404. Because of this, uBO's own remote list updates cannot run; uBO runs only with the lists packaged in its own bundle. The app's separate list manager feeds the native engine, not uBO. The rule is `BackgroundPagePolicy`.
 - **Subframe scriptlet/CSS injection** beyond the main frame depends on
   WebView build support for document-start scripts in all frames;
   otherwise main-frame only.
