@@ -1865,8 +1865,15 @@ class ExtensionRuntime(
               var run=function(){
                 return import(location.origin + '/js/static-net-filtering.js').then(function(m){
                   var snfe=m.default;
-                  stamp('stage1 buckets='+(snfe.bitsToBucket?snfe.bitsToBucket.size:'?')+' notReady='+snfe.notReady);
+                  var res=''; try { res = performance.getEntriesByType('resource').map(function(e){return e.name;}).filter(function(n){return n.indexOf('static-net')!== -1;}).join(',').slice(0,90); } catch(e) {}
+                  stamp('stage1 buckets='+(snfe.bitsToBucket?snfe.bitsToBucket.size:'?')+' notReady='+snfe.notReady+' res='+res);
                   return import(location.origin + '/js/filtering-context.js').then(function(fm){
+                    if ( !(snfe.bitsToBucket && snfe.bitsToBucket.size > 0) ) {
+                      // Not frozen yet (or a duplicate empty instance):
+                      // never stamp terminal results from this state.
+                      stamp('stage1 buckets=0 warmup');
+                      return;
+                    }
                     stamp('stage2 fc-imported');
                     var FC=fm.FilteringContext;
                     var U='https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js';
@@ -1893,7 +1900,10 @@ class ExtensionRuntime(
                       var ub = bm.default;
                       try {
                         var tids = Array.from(ub.pageStores.keys());
-                        var tid = tids.length ? tids[0] : 4;
+                        var tid = 4;
+                        for ( var ti = 0; ti < tids.length; ti++ ) {
+                          if ( tids[ti] > 0 ) { tid = tids[ti]; break; }
+                        }
                         out += ' tids=' + tids.join(',').slice(0,30);
                         stamp(out);
                         var tc = ub.tabContextManager.mustLookup(tid);
@@ -1911,7 +1921,7 @@ class ExtensionRuntime(
                           f2.frameId = 0;
                           f2.setDocOriginFromURL('https://example.com/');
                           f2.setType('script');
-                          f2.setURL(U);
+                          f2.setURL(U + '?probe=1');
                           out += ' fr=' + ps.filterRequest(f2);
                           out += ' frFilter=' + String(f2.filter && f2.filter.raw || '').slice(0,40);
                         }
