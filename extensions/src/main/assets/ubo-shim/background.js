@@ -458,6 +458,13 @@ window.__lwmadeWebRequest = function (detailsJson) {
         if (!filtersMatch(list[i].filters, details)) { continue; }
         var result;
         try { result = list[i].fn(details); } catch (e) { console.error(e); result = undefined; }
+        if (details.tabId > 0) {
+            if (typeof window.__lwmadeVobjCount !== 'number') { window.__lwmadeVobjCount = 0; }
+            if (window.__lwmadeVobjCount < 10) {
+                window.__lwmadeVobjCount++;
+                try { console.warn('[lwmade-vobj] url=' + details.url + ' res=' + JSON.stringify(result)); } catch (e2) {}
+            }
+        }
         results.push(result === undefined ? 'u' : (result && result.cancel === true ? 'C' : 'o'));
         if (result && result.cancel === true) { cancel = true; break; }
     }
@@ -507,6 +514,7 @@ window.__lwmadeWebRequest = function (detailsJson) {
                 ' method=' + f.method + ' frameId=' + f.frameId + ' docId=' + f.docId +
                 ' alias=' + f.aliasURL + ' tabHN=' + f.tabHostname + ']' +
                 ' mrT=' + mrT + ' mrP=' + mrP + ' mrT2=' + mrT2 + ' fr=' + fr +
+                ' redir=' + f.redirectURL +
                 ' frFilter=' + String(f.filter && f.filter.raw || '') +
                 ' res=' + res);
         }).catch(function (e) {
