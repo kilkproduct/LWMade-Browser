@@ -814,6 +814,15 @@ class ExtensionRuntime(
      * matching from the traffic/page-store path above it. Result is cached
      * and surfaced via [debugStatus]; refreshed at most every few seconds.
      */
+    private fun diagRank(s: String): Int = when {
+        s.startsWith("script=") -> 3
+        s.startsWith("err=") -> 3
+        s.startsWith("stage2") -> 2
+        s.startsWith("stage1") -> 1
+        s.startsWith("stage0") -> 0
+        else -> -1
+    }
+
     private fun refreshEngineDiag() {
         if (!running.get()) return
         val webView = bgWebView ?: return
@@ -833,9 +842,20 @@ class ExtensionRuntime(
                     val decoded = runCatching {
                         JSONObject("{\"v\":" + (value ?: "null") + "}").optString("v", "")
                     }.getOrDefault("")
-                    if (decoded.isNotEmpty() && decoded != engineDiag) {
-                        engineDiag = decoded.take(400)
-                        Log.d(LOG_TAG, "engDiag=" + engineDiag)
+                    if (decoded.isNotEmpty()) {
+                        // Keep the furthest progress ever observed: bg
+                        // reloads wipe the page-side marker back to
+                        // stage0, but host-side we remember how far a
+                        // probe got (and longer script= lines are more
+                        // complete).
+                        val cur = engineDiag
+                        val better = diagRank(decoded) > diagRank(cur) ||
+                            (decoded.startsWith("script=") && cur.startsWith("script=") &&
+                                decoded.length > cur.length)
+                        if (better) {
+                            engineDiag = decoded.take(400)
+                            Log.d(LOG_TAG, "engDiag=" + engineDiag)
+                        }
                     }
                 }
             }
@@ -1846,7 +1866,13 @@ class ExtensionRuntime(
                         return r+(ld?':'+ld.slice(0,50):'');
                       }catch(e){ return 'ERR:'+String(e&&e.message||e).slice(0,40); }
                     }
-                    stamp('script='+probe('script')+' other='+probe('other')+' docExact='+probe('main_frame',3)+' noType3='+probe('no_type',3)+' notReady='+snfe.notReady+' buckets='+(snfe.bitsToBucket?snfe.bitsToBucket.size:'?')+' canWASM='+(window.vAPI?String(window.vAPI.canWASM):'?')+' uaChrome='+(/Chrome\//.test(navigator.userAgent)?'1':'0')+' href='+location.href);
+                    var out='script='+probe('script');
+                    stamp(out);
+                    out+=' other='+probe('other'); stamp(out);
+                    out+=' docExact='+probe('main_frame',3); stamp(out);
+                    out+=' noType3='+probe('no_type',3); stamp(out);
+                    out+=' notReady='+snfe.notReady+' buckets='+(snfe.bitsToBucket?snfe.bitsToBucket.size:'?')+' canWASM='+(window.vAPI?String(window.vAPI.canWASM):'?')+' uaChrome='+(/Chrome\//.test(navigator.userAgent)?'1':'0')+' href='+location.href;
+                    stamp(out);
                   });
                 });
               };
