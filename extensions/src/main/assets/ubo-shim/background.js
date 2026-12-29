@@ -478,23 +478,35 @@ window.__lwmadeWebRequest = function (detailsJson) {
             var snfe = mods[1].default;
             var ps = ub.pageStores.get(dom.tabId);
             var tc = ub.tabContextManager.mustLookup(dom.tabId);
-            var cacheInfo = 'none';
-            if (ps) {
-                try {
-                    var ks = Array.from(ps.netFilteringCache.results.keys());
-                    cacheInfo = 'n=' + ks.length + ' [' + ks.slice(0, 3).join(' | ') + ']';
-                } catch (e) { cacheInfo = 'err:' + String(e && e.message || e).slice(0, 60); }
-            }
             var f = ub.filteringContext.fromWebrequestDetails(dom);
-            var mr = snfe.matchRequest(f);
+            var mrT = snfe.matchRequest(f);
+            var fp = new (Object.getPrototypeOf(f).constructor)();
+            fp.setDocOriginFromURL('https://example.com/');
+            fp.setType('script');
+            fp.setURL(dom.url);
+            var mrP = snfe.matchRequest(fp);
+            f.hostname = undefined; f.domain = undefined;
+            f.docHostname = undefined; f.docDomain = undefined;
+            var mrT2 = snfe.matchRequest(f);
             var fr = ps ? ps.filterRequest(f) : -99;
+            var res = '';
+            try {
+                res = performance.getEntriesByType('resource')
+                    .map(function (e) { return e.name; })
+                    .filter(function (n) { return n.indexOf('static-net') !== -1; })
+                    .join(',').slice(0, 120);
+            } catch (e) {}
             console.warn('[lwmade-diag] ps=' + (ps ? 'y' : 'n') +
-                ' rawURL=' + tc.rawURL + ' rootHN=' + tc.rootHostname +
-                ' tabSw=' + tc.getNetFilteringSwitch() +
-                ' docHN=' + f.getDocHostname() + ' type=' + f.type + ' itype=' + f.itype +
-                ' mr=' + mr + ' fr=' + fr +
+                ' notReady=' + snfe.notReady +
+                ' buckets=' + (snfe.bitsToBucket ? snfe.bitsToBucket.size : '?') +
+                ' rawURL=' + tc.rawURL + ' tabSw=' + tc.getNetFilteringSwitch() +
+                ' fT[url=' + f.url + ' hn=' + f.getHostname() + ' dom=' + f.getDomain() +
+                ' docO=' + f.docOrigin + ' docHN=' + f.docHostname + ' docDom=' + f.getDocDomain() +
+                ' method=' + f.method + ' frameId=' + f.frameId + ' docId=' + f.docId +
+                ' alias=' + f.aliasURL + ' tabHN=' + f.tabHostname + ']' +
+                ' mrT=' + mrT + ' mrP=' + mrP + ' mrT2=' + mrT2 + ' fr=' + fr +
                 ' frFilter=' + String(f.filter && f.filter.raw || '') +
-                ' cache=' + cacheInfo);
+                ' res=' + res);
         }).catch(function (e) {
             console.warn('[lwmade-diag] err=' + String(e && e.message || e).slice(0, 200));
         });
