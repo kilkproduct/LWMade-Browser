@@ -464,6 +464,41 @@ window.__lwmadeWebRequest = function (detailsJson) {
         window.__lwmadeVerdictLogCount++;
         console.warn('[lwmade] verdict tabId=' + details.tabId + ' type=' + details.type + ' listeners=' + list.length + ' results=' + results.join(',') + ' cancel=' + cancel + ' docHost=' + __lwmadeHostOf(details.documentUrl || '') + ' initHost=' + __lwmadeHostOf(details.initiator || ''));
     }
+    // One-shot full-path diagnostic (tab-scoped verdicts only): dump the
+    // page-store/cache/tab-context state and replay the exact traffic
+    // objects. Logs land in logcat; removed once the root cause is known.
+    if (!window.__lwmadeDiagDone && details.tabId > 0) {
+        window.__lwmadeDiagDone = true;
+        var dom = details;
+        Promise.all([
+            import(location.origin + '/js/background.js'),
+            import(location.origin + '/js/static-net-filtering.js')
+        ]).then(function (mods) {
+            var ub = mods[0].default;
+            var snfe = mods[1].default;
+            var ps = ub.pageStores.get(dom.tabId);
+            var tc = ub.tabContextManager.mustLookup(dom.tabId);
+            var cacheInfo = 'none';
+            if (ps) {
+                try {
+                    var ks = Array.from(ps.netFilteringCache.results.keys());
+                    cacheInfo = 'n=' + ks.length + ' [' + ks.slice(0, 3).join(' | ') + ']';
+                } catch (e) { cacheInfo = 'err:' + String(e && e.message || e).slice(0, 60); }
+            }
+            var f = ub.filteringContext.fromWebrequestDetails(dom);
+            var mr = snfe.matchRequest(f);
+            var fr = ps ? ps.filterRequest(f) : -99;
+            console.warn('[lwmade-diag] ps=' + (ps ? 'y' : 'n') +
+                ' rawURL=' + tc.rawURL + ' rootHN=' + tc.rootHostname +
+                ' tabSw=' + tc.getNetFilteringSwitch() +
+                ' docHN=' + f.getDocHostname() + ' type=' + f.type + ' itype=' + f.itype +
+                ' mr=' + mr + ' fr=' + fr +
+                ' frFilter=' + String(f.filter && f.filter.raw || '') +
+                ' cache=' + cacheInfo);
+        }).catch(function (e) {
+            console.warn('[lwmade-diag] err=' + String(e && e.message || e).slice(0, 200));
+        });
+    }
     return JSON.stringify({ ready: true, cancel: cancel });
 };
 
