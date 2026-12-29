@@ -147,31 +147,39 @@ class UboRuntimeInstrumentedTest {
                 return false
             }
 
-            // EasyList (bundled) blocks Google's ad script...
-            assertTrue(
-                "expected uBO to block pagead2.googlesyndication.com (${runtime.debugStatus})",
-                awaitBlocked("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js") &&
-                    runtime.shouldBlock(
-                        url = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+            // Canonical-key check: the same initiator the assertions report.
+            // A timed-out evaluation fails open and is never cached, so retry
+            // until uBO actually returns a block on this exact key. A single
+            // attempt races the busy background page after readiness (seen
+            // as a 500 ms timeout right after "background ready").
+            fun awaitBlockedCanonical(url: String): Boolean {
+                val deadline = System.currentTimeMillis() + 30_000
+                while (System.currentTimeMillis() < deadline) {
+                    val blocked = runtime.shouldBlock(
+                        url = url,
                         initiatorUrl = "https://example.com/",
                         type = ResourceType.SCRIPT,
                         isMainFrame = false,
                         method = "GET",
                         tabKey = tabKey,
-                    ),
+                    )
+                    if (blocked) return true
+                    Thread.sleep(500)
+                }
+                return false
+            }
+
+            // EasyList (bundled) blocks Google's ad script...
+            assertTrue(
+                "expected uBO to block pagead2.googlesyndication.com (${runtime.debugStatus})",
+                awaitBlocked("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js") &&
+                    awaitBlockedCanonical("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"),
             )
             // ...and EasyPrivacy blocks Google Analytics.
             assertTrue(
                 "expected uBO to block google-analytics.com (${runtime.debugStatus})",
                 awaitBlocked("https://www.google-analytics.com/analytics.js") &&
-                    runtime.shouldBlock(
-                        url = "https://www.google-analytics.com/analytics.js",
-                        initiatorUrl = "https://example.com/",
-                        type = ResourceType.SCRIPT,
-                        isMainFrame = false,
-                        method = "GET",
-                        tabKey = tabKey,
-                    ),
+                    awaitBlockedCanonical("https://www.google-analytics.com/analytics.js"),
             )
             // First-party script is allowed.
             assertFalse(
