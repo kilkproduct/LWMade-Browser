@@ -97,8 +97,8 @@ object FingerprintPolicy {
                 detail = if (on) {
                     "Graphics readouts sites collect are slightly altered per site (the same " +
                         "way on every visit to that site), so your device looks less distinctive. " +
-                        "This only partly helps: determined sites can still detect the alteration, " +
-                        "and audio fingerprinting is not covered."
+                        "This only partly helps: determined sites can still detect the alteration. " +
+                        "Audio processing readouts get the same per-site treatment."
                 } else {
                     "Sites get exact graphics readouts while fingerprint defenses are off. " +
                         "Turn them on in Settings to enable the partial protection."
@@ -108,18 +108,30 @@ object FingerprintPolicy {
                 area = "Installed fonts",
                 status = if (on) DefenseStatus.PARTIAL else DefenseStatus.UNSUPPORTED,
                 detail = if (on) {
-                    "Rendered text pixels are altered like other graphics, but sites can still " +
-                        "estimate your installed fonts from text widths. Android offers no font " +
-                        "allowlist for WebView, so this remains partly exposed."
+                    "Text width measurements get a tiny per-site offset, which breaks exact " +
+                        "matching of installed fonts. Sites can still estimate fonts from other " +
+                        "measurements, and Android offers no font allowlist for WebView."
                 } else {
                     "Sites can enumerate installed fonts while fingerprint defenses are off."
                 },
             ),
             FingerprintDefense(
+                area = "Hardware details",
+                status = if (on) DefenseStatus.PARTIAL else DefenseStatus.UNSUPPORTED,
+                detail = if (on) {
+                    "CPU core count, memory size, colour depth, and GPU vendor and renderer " +
+                        "names are reported as coarse or generic values. Screen size and pixel " +
+                        "density are not changed: sites need them for layout."
+                } else {
+                    "Your CPU core count, memory size, GPU name, and colour depth are visible " +
+                        "to sites while fingerprint defenses are off."
+                },
+            ),
+            FingerprintDefense(
                 area = "Screen size & device details",
                 status = DefenseStatus.UNSUPPORTED,
-                detail = "Your screen size and device capabilities are visible to sites. " +
-                    "Android gives this browser no way to hide them.",
+                detail = "Your screen size and pixel density are visible to sites. " +
+                    "Changing them would break page layout, so this browser does not hide them.",
             ),
             FingerprintDefense(
                 area = "User agent",

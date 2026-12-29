@@ -24,6 +24,7 @@ class WebViewPool(
     /** Returns the WebView for [tabId], creating and configuring it if needed. */
     fun getOrCreate(
         tabId: String,
+        isPrivate: Boolean = false,
         clientFactory: (WebView) -> Pair<LwmadeWebViewClient, LwmadeWebChromeClient>,
     ): WebView {
         webViews[tabId]?.let { return it }
@@ -32,7 +33,7 @@ class WebViewPool(
         webView.webViewClient = viewClient
         webView.webChromeClient = chromeClient
         WebViewConfigurator.configure(webView, configProvider())
-        FingerprintShield.registerIfEnabled(webView, configProvider())
+        FingerprintShield.registerIfEnabled(webView, configProvider(), isPrivate)
         webView.layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,

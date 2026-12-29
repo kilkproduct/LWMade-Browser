@@ -6,8 +6,37 @@
     window.__lwmadeFpInstalled = true;
     window.__lwmadeFpStage = 'installed';
 
-    var origin = '';
-    try { origin = window.location.origin || window.location.href || ''; } catch (e) {}
+    // Farbling key = (process session key, first-party site). The session key
+    // is generated once per app process by FingerprintShield.kt, so values stay
+    // stable across reloads and tabs while the app runs but change after a
+    // restart: a site cannot correlate a device across browser sessions.
+    // The site is the registrable domain (eTLD+1) of the TOP-LEVEL page when it
+    // is readable, so third-party frames embedded on different sites do not
+    // share one farbling key. A cross-origin frame cannot read the top page,
+    // so it falls back to its own host (documented limitation).
+    var SESSION = (typeof window.__lwmadeFpSession === 'string') ? window.__lwmadeFpSession : 'unset';
+
+    var TWO_LEVEL_SUFFIXES = ['co', 'com', 'org', 'net', 'gov', 'edu', 'ac'];
+    function registrableDomain(host) {
+      if (!host || /^[0-9.]+$/.test(host) || host.indexOf(':') !== -1) { return host || ''; }
+      var parts = host.split('.');
+      if (parts.length <= 2) { return host; }
+      var n = parts.length;
+      if (parts[n - 1].length === 2 && TWO_LEVEL_SUFFIXES.indexOf(parts[n - 2]) !== -1 && n >= 3) {
+        return parts.slice(n - 3).join('.');
+      }
+      return parts.slice(n - 2).join('.');
+    }
+    function siteHost() {
+      try {
+        var top = window.top;
+        if (top && top !== window && top.location && top.location.hostname) {
+          return top.location.hostname;
+        }
+      } catch (e) { /* cross-origin top: use own host */ }
+      try { return window.location.hostname || ''; } catch (e) { return ''; }
+    }
+    var SITE = registrableDomain(siteHost());
 
     function seedFromString(s) {
       var h = 2166136261;
@@ -17,7 +46,13 @@
       }
       return h >>> 0;
     }
-    var seed = seedFromString(origin);
+    var seed = seedFromString(SESSION + '|' + SITE);
+    // Shared mixer for the non-pixel surfaces (audio, font metrics).
+    function mix(a, b) {
+      var h = seed ^ Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263);
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+    }
 
     function noiseAt(x, y, c) {
       var h = seed ^ Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(c + 1, 2246822519);
@@ -118,6 +153,142 @@
 
     } catch (e) { window.__lwmadeFpErrWebgl = String(e && e.message || e); }
     window.__lwmadeFpStage = 'postWebgl';
+    // ---- Surfaces added in the Brave-style farbling pass --------------------
+    // Each block is wrapped separately: one missing API never disables another.
+
+    // AudioContext: non-silent samples get a ~1e-7 perturbation (below audible
+    // and below float32 resolution near 1.0 for most samples). Silence stays
+    // silent. Each buffer channel is perturbed once, so repeated reads agree.
+    try {
+      var farbledArrays = (typeof WeakSet === 'function') ? new WeakSet() : null;
+      if (window.AudioBuffer && AudioBuffer.prototype.getChannelData && farbledArrays) {
+        var origGetChannelData = AudioBuffer.prototype.getChannelData;
+        AudioBuffer.prototype.getChannelData = function (channel) {
+          var arr = origGetChannelData.apply(this, arguments);
+          try {
+            if (arr && !farbledArrays.has(arr)) {
+              farbledArrays.add(arr);
+              for (var i = 0; i < arr.length; i++) {
+                if (arr[i] !== 0) {
+                  arr[i] = arr[i] + (mix(i, channel | 0) - 0.5) * 2e-7;
+                }
+              }
+              countMarker('__lwmadeFpAudio');
+            }
+          } catch (e) {}
+          return arr;
+        };
+      }
+      var analyserProto = window.AnalyserNode && AnalyserNode.prototype;
+      if (analyserProto && analyserProto.getFloatFrequencyData) {
+        var origFreq = analyserProto.getFloatFrequencyData;
+        analyserProto.getFloatFrequencyData = function (arr) {
+          origFreq.apply(this, arguments);
+          try {
+            for (var i = 0; i < arr.length; i++) {
+              if (isFinite(arr[i])) { arr[i] = arr[i] + (mix(i, 7) - 0.5) * 1e-4; }
+            }
+          } catch (e) {}
+        };
+      }
+    } catch (e) { window.__lwmadeFpErrAudio = String(e && e.message || e); }
+
+    // Font measurement: TextMetrics.width gets a sub-0.001px per-site offset.
+    // Visually invisible, but it breaks exact width matching used to detect
+    // installed fonts. Stable per (session, site, text).
+    try {
+      if (window.CanvasRenderingContext2D && CanvasRenderingContext2D.prototype.measureText) {
+        var origMeasure = CanvasRenderingContext2D.prototype.measureText;
+        CanvasRenderingContext2D.prototype.measureText = function (text) {
+          var m = origMeasure.apply(this, arguments);
+          try {
+            var t = String(text);
+            var off = (mix(seedFromString(t), t.length) - 0.5) * 0.001;
+            Object.defineProperty(m, 'width', { value: m.width + off, configurable: true });
+          } catch (e) {}
+          return m;
+        };
+      }
+    } catch (e) { window.__lwmadeFpErrText = String(e && e.message || e); }
+
+    // Navigator hardware: bucket to coarse values that most sites handle the
+    // same way. Values already at or below the bucket are unchanged.
+    function floorPow2(n) {
+      var p = 1;
+      while (p * 2 <= n) { p *= 2; }
+      return p;
+    }
+    function floorBucket(n, buckets) {
+      var out = buckets[0];
+      for (var i = 0; i < buckets.length; i++) { if (buckets[i] <= n) { out = buckets[i]; } }
+      return out;
+    }
+    try {
+      var NavProto = window.Navigator && Navigator.prototype;
+      if (NavProto) {
+        var hcDesc = findDescriptor(NavProto, 'hardwareConcurrency');
+        if (hcDesc && typeof hcDesc.get === 'function' && hcDesc.configurable) {
+          var origHc = hcDesc.get;
+          Object.defineProperty(NavProto, 'hardwareConcurrency', {
+            configurable: true, enumerable: hcDesc.enumerable,
+            get: function () {
+              var n = origHc.call(this);
+              return typeof n === 'number' && n > 0 ? Math.min(floorPow2(n), 8) : n;
+            }
+          });
+        }
+        var dmDesc = findDescriptor(NavProto, 'deviceMemory');
+        if (dmDesc && typeof dmDesc.get === 'function' && dmDesc.configurable) {
+          var origDm = dmDesc.get;
+          Object.defineProperty(NavProto, 'deviceMemory', {
+            configurable: true, enumerable: dmDesc.enumerable,
+            get: function () {
+              var v = origDm.call(this);
+              return typeof v === 'number' && v > 0 ? floorBucket(v, [0.25, 0.5, 1, 2, 4, 8]) : v;
+            }
+          });
+        }
+      }
+    } catch (e) { window.__lwmadeFpErrNav = String(e && e.message || e); }
+
+    // Screen colour depth: capped at 24 bits (the common panel depth). Values
+    // at or below 24 are unchanged. Screen size and DPR are NOT changed: they
+    // drive layout and media queries, so altering them breaks sites.
+    try {
+      var ScreenProto = window.Screen && Screen.prototype;
+      if (ScreenProto) {
+        ['colorDepth', 'pixelDepth'].forEach(function (attr) {
+          var d = findDescriptor(ScreenProto, attr);
+          if (!d || typeof d.get !== 'function' || !d.configurable) { return; }
+          var orig = d.get;
+          Object.defineProperty(ScreenProto, attr, {
+            configurable: true, enumerable: d.enumerable,
+            get: function () { var v = orig.call(this); return typeof v === 'number' ? Math.min(v, 24) : v; }
+          });
+        });
+      }
+    } catch (e) { window.__lwmadeFpErrScreen = String(e && e.message || e); }
+
+    // WebGL: the unmasked vendor/renderer strings identify the GPU driver. They
+    // are replaced with the generic WebKit values that every device returns
+    // without the debug-info extension. Other parameters are untouched.
+    var UNMASKED_VENDOR = 0x9245;
+    var UNMASKED_RENDERER = 0x9246;
+    function patchUnmaskedParams(proto) {
+      try {
+        if (!proto || !proto.getParameter || proto.__lwmadeFpParam) { return; }
+        proto.__lwmadeFpParam = true;
+        var origGetParameter = proto.getParameter;
+        proto.getParameter = function (pname) {
+          if (pname === UNMASKED_VENDOR) { return 'WebKit'; }
+          if (pname === UNMASKED_RENDERER) { return 'WebKit WebGL'; }
+          return origGetParameter.apply(this, arguments);
+        };
+      } catch (e) {}
+    }
+    if (window.WebGLRenderingContext) { patchUnmaskedParams(WebGLRenderingContext.prototype); }
+    if (window.WebGL2RenderingContext) { patchUnmaskedParams(WebGL2RenderingContext.prototype); }
+
     // ---- WebRTC private-address filtering ----------------------------------
     // Policy: a host candidate whose ADDRESS FIELD is private is dropped
     // everywhere it can be read (SDP in/out, icecandidate events, stats).

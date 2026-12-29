@@ -253,7 +253,8 @@ class BrowserViewModel(
 
     fun webViewFor(tabId: String): WebView {
         val newlyCreated = pool.peek(tabId) == null
-        val webView = pool.getOrCreate(tabId) { clientsFor(tabId) }
+        val isPrivate = tabs.value.firstOrNull { it.id == tabId }?.isPrivate == true
+        val webView = pool.getOrCreate(tabId, isPrivate) { clientsFor(tabId) }
         if (newlyCreated) deps.extensionRuntime.prepareTabWebView(tabId, webView)
         if (tabId !in defaultUserAgents) {
             defaultUserAgents[tabId] = webView.settings.userAgentString
@@ -394,6 +395,7 @@ class BrowserViewModel(
             extensionBlocker = { url, initiatorUrl, type, isMainFrame, method ->
                 deps.extensionRuntime.shouldBlock(url, initiatorUrl, type, isMainFrame, method, tabId)
             },
+            isPrivateTab = tabs.value.firstOrNull { it.id == tabId }?.isPrivate == true,
         ) to
             LwmadeWebChromeClient(chromeCallbacks)
     }

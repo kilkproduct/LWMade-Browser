@@ -51,6 +51,8 @@ class LwmadeWebViewClient(
      * fast (the runtime memoizes verdicts). Null disables the extension path.
      */
     private val extensionBlocker: ((url: String, initiatorUrl: String, type: com.lwmade.browser.privacy.ResourceType, isMainFrame: Boolean, method: String) -> Boolean)? = null,
+    /** Private tabs get their own fingerprint farbling key (see FingerprintShield). */
+    private val isPrivateTab: Boolean = false,
 ) : WebViewClient() {
 
     /**
@@ -147,7 +149,7 @@ class LwmadeWebViewClient(
             currentPageUrl = url
             // Main-world shield install (document-start scripts run in a
             // world that cannot see the page's RTCPeerConnection).
-            runCatching { FingerprintShield.injectNow(view, configProvider()) }
+            runCatching { FingerprintShield.injectNow(view, configProvider(), isPrivateTab) }
             callbacks.onPageStarted(url)
         }
     }

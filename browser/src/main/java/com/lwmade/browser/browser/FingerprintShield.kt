@@ -4,6 +4,7 @@ import android.webkit.WebView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.lwmade.browser.privacy.PrivacyConfig
+import java.security.SecureRandom
 
 /**
  * Document-start fingerprinting resistance for tab WebViews.
@@ -36,13 +37,28 @@ import com.lwmade.browser.privacy.PrivacyConfig
  */
 object FingerprintShield {
 
-    fun registerIfEnabled(webView: WebView, config: PrivacyConfig) {
+    /**
+     * Per-process farbling keys. Generated once per app process (never
+     * persisted), so readouts are stable for every tab and reload while the
+     * app runs and change after a restart. Private tabs use a second key, so
+     * their readouts cannot be linked to normal tabs.
+     */
+    private val normalSessionKey: String by lazy { randomKeyHex() }
+    private val privateSessionKey: String by lazy { randomKeyHex() }
+
+    private fun randomKeyHex(): String {
+        val bytes = ByteArray(16)
+        SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    fun registerIfEnabled(webView: WebView, config: PrivacyConfig, isPrivate: Boolean = false) {
         if (!config.fingerprintProtectionEnabled) return
         try {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
             WebViewCompat.addDocumentStartJavaScript(
                 webView,
-                script(webView),
+                script(webView, isPrivate),
                 ORIGIN_RULES,
             )
         } catch (t: Throwable) {
@@ -59,10 +75,10 @@ object FingerprintShield {
      * canvas farbling worked). The WebRTC defenses therefore must also be
      * installed from the main world at page start.
      */
-    fun injectNow(webView: WebView, config: PrivacyConfig) {
+    fun injectNow(webView: WebView, config: PrivacyConfig, isPrivate: Boolean = false) {
         if (!config.fingerprintProtectionEnabled) return
         try {
-            webView.evaluateJavascript(script(webView), null)
+            webView.evaluateJavascript(script(webView, isPrivate), null)
         } catch (t: Throwable) {
             // Best-effort defense in depth: never break page loading for it.
         }
@@ -77,12 +93,13 @@ object FingerprintShield {
      */
     @Volatile private var cachedScript: String? = null
 
-    private fun script(webView: WebView): String {
-        cachedScript?.let { return it }
-        val text = webView.context.applicationContext.assets
+    private fun script(webView: WebView, isPrivate: Boolean): String {
+        val body = cachedScript ?: webView.context.applicationContext.assets
             .open(SCRIPT_ASSET).bufferedReader().use { it.readText() }
-        cachedScript = text
-        return text
+            .also { cachedScript = it }
+        val key = if (isPrivate) privateSessionKey else normalSessionKey
+        // The key is hex, so it needs no escaping.
+        return "window.__lwmadeFpSession=\"$key\";\n" + body
     }
 
     private const val SCRIPT_ASSET = "fingerprint/fingerprint_shield.js"
