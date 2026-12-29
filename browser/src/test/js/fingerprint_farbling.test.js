@@ -214,3 +214,29 @@ test('loading the shield twice does not stack wrappers on WebGL', () => {
   vm.runInContext(SHIELD_SRC, ctx, { filename: 'fingerprint_shield.js' });
   assert.equal(new ctx.WebGLRenderingContext().getParameter(0x9246), 'WebKit WebGL');
 });
+
+// Regression: readPixels noise was skewed to -3..+1 because a signed XOR result
+// went through a signed modulus. Each channel must move by at most one step, and
+// both directions must occur.
+test('WebGL readPixels: per-channel change is within -1..+1 and symmetric', () => {
+  const win = makeWindow();
+  win.WebGLRenderingContext.prototype.readPixels = function (x, y, w, h, format, type, pixels) {
+    pixels.fill(128);
+  };
+  const ctx = load(win);
+  const gl = new ctx.WebGLRenderingContext();
+  const w = 128, h = 128;
+  const buf = new Uint8Array(w * h * 4);
+  gl.readPixels(0, 0, w, h, 0, 0, buf);
+  const counts = { '-1': 0, '0': 0, '1': 0 };
+  for (let i = 0; i < buf.length; i++) {
+    if (i % 4 === 3) continue; // alpha is not farbled
+    const d = buf[i] - 128;
+    assert.ok(d === -1 || d === 0 || d === 1, `unexpected delta ${d}`);
+    counts[String(d)]++;
+  }
+  assert.ok(counts['-1'] > 0 && counts['1'] > 0, 'both directions occur');
+  // Roughly uniform: neither direction may dominate.
+  const total = counts['-1'] + counts['0'] + counts['1'];
+  assert.ok(counts['-1'] / total < 0.45 && counts['1'] / total < 0.45, JSON.stringify(counts));
+});

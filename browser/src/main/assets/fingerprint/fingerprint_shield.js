@@ -57,7 +57,9 @@
     function noiseAt(x, y, c) {
       var h = seed ^ Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(c + 1, 2246822519);
       h = Math.imul(h ^ (h >>> 13), 1274126177);
-      return ((h ^ (h >>> 16)) % 3) - 1;
+      // Unsigned before the modulus: a signed XOR result makes % return -2..2,
+      // which skewed the readback noise to -3..+1.
+      return ((h ^ (h >>> 16)) >>> 0) % 3 - 1;
     }
     function farbleData(data, width, height, x0, y0, channels) {
       for (var y = 0; y < height; y++) {

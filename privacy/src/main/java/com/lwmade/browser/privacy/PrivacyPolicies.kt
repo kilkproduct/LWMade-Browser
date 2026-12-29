@@ -62,9 +62,10 @@ data class FingerprintDefense(
  * farbling, ICE candidate filtering in `FingerprintShield`) the surface is
  * reported PARTIAL, never SUPPORTED: a determined site can detect wrapped
  * prototypes, and surfaces with no usable hook (screen size, timezone,
- * text-width font enumeration) stay UNSUPPORTED. Noise is seeded per
- * origin + position so repeat visits to the same site are consistent —
- * per-load randomisation would make each visit *more* unique. See
+ * font enumeration) stay UNSUPPORTED. Noise is seeded per app session +
+ * site + pixel position, so repeat visits to the same site are consistent
+ * within a session; a restart changes the seed. Per-load randomisation would
+ * make each visit *more* unique. See
  * docs/PRIVACY.md for the full table.
  */
 object FingerprintPolicy {
@@ -96,7 +97,8 @@ object FingerprintPolicy {
                 status = if (on) DefenseStatus.PARTIAL else DefenseStatus.UNSUPPORTED,
                 detail = if (on) {
                     "Graphics readouts sites collect are slightly altered per site (the same " +
-                        "way on every visit to that site), so your device looks less distinctive. " +
+                        "way on every visit to that site during one app session), so your device " +
+                        "looks less distinctive. " +
                         "This only partly helps: determined sites can still detect the alteration. " +
                         "Audio processing readouts get the same per-site treatment."
                 } else {
