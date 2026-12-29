@@ -99,8 +99,6 @@ class ExtensionRuntime(
     @Volatile private var bgWebView: WebView? = null
     @Volatile private var engineDiag: String = "pending"
     @Volatile private var engineDiagAtMs: Long = 0L
-    @Volatile private var engineDiagStartedMs: Long = 0L
-    private val engineDiagInFlight = AtomicBoolean(false)
     @Volatile private var manifestJson: JSONObject? = null
     @Volatile private var messagesJson: JSONObject? = null
 
@@ -822,27 +820,24 @@ class ExtensionRuntime(
         if (webView in retiredWebViews) return
         val now = System.currentTimeMillis()
         if (now - engineDiagAtMs < ENGINE_DIAG_INTERVAL_MS) return
-        if (engineDiagInFlight.get() && now - engineDiagStartedMs < 15_000L) return
         engineDiagAtMs = now
-        engineDiagStartedMs = now
-        if (!engineDiagInFlight.compareAndSet(false, true)) return
+        // Fire-and-forget kick + independent read: the page-side probe is
+        // self-guarding (probing flag + 30s-fresh terminal results), and
+        // evaluateJavascript callbacks can be lost across bg reloads, so
+        // nothing here may depend on a callback chain completing.
         mainHandler.post {
-            if (webView in retiredWebViews || bgWebView !== webView) {
-                engineDiagInFlight.set(false)
-                return@post
-            }
+            if (webView in retiredWebViews || bgWebView !== webView) return@post
             runCatching {
-                webView.evaluateJavascript(ENGINE_DIAG_KICK) {
-                    webView.evaluateJavascript("(window.__lwmadeDiag || '')") { value ->
-                        engineDiagInFlight.set(false)
-                        val decoded = runCatching {
-                            JSONObject("{\"v\":" + (value ?: "null") + "}").optString("v", "")
-                        }.getOrDefault("")
-                        if (decoded.isNotEmpty()) engineDiag = decoded.take(400)
+                webView.evaluateJavascript(ENGINE_DIAG_KICK, null)
+                webView.evaluateJavascript("(window.__lwmadeDiag || '')") { value ->
+                    val decoded = runCatching {
+                        JSONObject("{\"v\":" + (value ?: "null") + "}").optString("v", "")
+                    }.getOrDefault("")
+                    if (decoded.isNotEmpty() && decoded != engineDiag) {
+                        engineDiag = decoded.take(400)
+                        Log.d(LOG_TAG, "engDiag=" + engineDiag)
                     }
                 }
-            }.onFailure {
-                engineDiagInFlight.set(false)
             }
         }
     }
