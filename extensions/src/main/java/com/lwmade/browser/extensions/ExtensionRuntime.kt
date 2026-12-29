@@ -1820,12 +1820,23 @@ class ExtensionRuntime(
         // window.__lwmadeDiag and is read back by refreshEngineDiag().
         private val ENGINE_DIAG_KICK = """
             (function(){
-              window.__lwmadeDiag='stage0 origin='+location.origin+' href='+location.href;
+              if ( window.__lwmadeProbing ) { return 'probing'; }
+              var prev = window.__lwmadeDiag || '';
+              var fresh = (prev.indexOf('script=') === 0 || prev.indexOf('err=') === 0) &&
+                (Date.now() - (window.__lwmadeDiagAt || 0) < 30000);
+              if ( fresh ) { return 'fresh'; }
+              window.__lwmadeProbing = true;
+              var stamp = function(s) {
+                window.__lwmadeDiag = s;
+                window.__lwmadeDiagAt = Date.now();
+              };
+              stamp('stage0 origin='+location.origin+' href='+location.href);
               var run=function(){
                 return import(location.origin + '/js/static-net-filtering.js').then(function(m){
                   var snfe=m.default;
-                  window.__lwmadeDiag='stage1 buckets='+(snfe.bitsToBucket?snfe.bitsToBucket.size:'?')+' notReady='+snfe.notReady;
+                  stamp('stage1 buckets='+(snfe.bitsToBucket?snfe.bitsToBucket.size:'?')+' notReady='+snfe.notReady);
                   return import(location.origin + '/js/filtering-context.js').then(function(fm){
+                    stamp('stage2 fc-imported');
                     var FC=fm.FilteringContext;
                     var U='https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js';
                     function probe(type,mods){
@@ -1840,11 +1851,18 @@ class ExtensionRuntime(
                         return r+(ld?':'+ld.slice(0,50):'');
                       }catch(e){ return 'ERR:'+String(e&&e.message||e).slice(0,40); }
                     }
-                    window.__lwmadeDiag='script='+probe('script')+' other='+probe('other')+' docExact='+probe('main_frame',3)+' noType3='+probe('no_type',3)+' notReady='+snfe.notReady+' buckets='+(snfe.bitsToBucket?snfe.bitsToBucket.size:'?')+' canWASM='+(window.vAPI?String(window.vAPI.canWASM):'?')+' uaChrome='+(/Chrome\//.test(navigator.userAgent)?'1':'0')+' href='+location.href;
+                    stamp('script='+probe('script')+' other='+probe('other')+' docExact='+probe('main_frame',3)+' noType3='+probe('no_type',3)+' notReady='+snfe.notReady+' buckets='+(snfe.bitsToBucket?snfe.bitsToBucket.size:'?')+' canWASM='+(window.vAPI?String(window.vAPI.canWASM):'?')+' uaChrome='+(/Chrome\//.test(navigator.userAgent)?'1':'0')+' href='+location.href);
                   });
                 });
               };
-              run().catch(function(e){ window.__lwmadeDiag='err='+String(e&&e.message||e).slice(0,240); });
+              run().then(
+                function(){ window.__lwmadeProbing = false; },
+                function(e) {
+                  window.__lwmadeDiag = 'err=' + String(e && e.message || e).slice(0, 240);
+                  window.__lwmadeDiagAt = Date.now();
+                  window.__lwmadeProbing = false;
+                }
+              );
               return 'kicked';
             })()
         """.trimIndent()
