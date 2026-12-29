@@ -24,7 +24,7 @@ Non-goals: defending against a compromised WebView provider or OS kernel; anonym
 Applied to every WebView by `WebViewConfigurator` (single choke point; verified on-device by `WebViewConfiguratorTest`):
 
 - `allowFileAccess=false`, `allowContentAccess=false`, `allowFileAccessFromFileURLs=false`, `allowUniversalAccessFromFileURLs=false`
-- **JavaScript interfaces**: `addJavascriptInterface` is used only by the extension host (`ExtensionRuntime`) — on the bundled uBO background WebView (synthetic origin `https://lwmade.ubo`, serving only the extension's own files) and on tab WebViews only while a user extension's content script is active, gated by a per-tab nonce plus a content-call allowlist. Ordinary pages with no extension active get no bridge object.
+- **JavaScript interfaces**: `addJavascriptInterface` is used exactly once, by the extension host (`ExtensionRuntime`), on the bundled uBO background WebView (synthetic origin `https://lwmade.ubo`, serving only the extension's own files). Tab WebViews never receive a bridge and no extension script runs inside pages. A page-side nonce was rejected because page script can read it. `BridgeExposureAuditTest` fails the build if a second bridge attachment appears.
 - `mixedContentMode=MIXED_CONTENT_NEVER_ALLOW`
 - `javaScriptCanOpenWindowsAutomatically=false`, multiple windows unsupported
 - `mediaPlaybackRequiresUserGesture=true`

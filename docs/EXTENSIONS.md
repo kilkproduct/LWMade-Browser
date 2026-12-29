@@ -34,8 +34,11 @@ install storage and manager, but not the same runtime:
   installed package). A shim injected at document-start provides the
   callback-style `chrome.*` surface; calls cross the `__lwmadeHost`
   Android bridge, and host events are pushed back via `evaluateJavascript`.
-  Content scripts register as document-start scripts in each tab WebView
-  (page-started injection fallback on WebViews without that feature).
+  **Tab WebViews get no bridge and no content scripts.** A bridge there is
+  reachable by every page, so content-script injection was removed. This
+  also means user-installed extensions' `content_scripts` are **not
+  injected** in this release. Domain-specific uBO cosmetic filtering is
+  driven from the host instead (see WEBVIEW_LIMITATIONS.md).
 - **Request blocking**: the browser's interception path asks the runtime
   for a verdict after the built-in Rust engine allows a request. Verdicts
   come from uBO's own `webRequest.onBeforeRequest` listeners (with their
@@ -86,10 +89,11 @@ install storage and manager, but not the same runtime:
 - **Subframe scriptlet/CSS injection** beyond the main frame depends on
   WebView build support for document-start scripts in all frames;
   otherwise main-frame only.
-- **Cosmetic filtering timing**: with the page-started fallback (old
-  WebViews), uBO's content script lands after the page's own early scripts
-  may have run — expect an occasional flash before hidden elements are
-  removed. Document-start registration removes that flash where available.
+- **Cosmetic filtering timing**: the host triggers cosmetic CSS on
+  `onPageFinished`, so element hiding lands after load and may flash.
+  Scriptlets and generic cosmetic filters are not applied (see
+  WEBVIEW_LIMITATIONS.md). The cosmetic path has not been verified on a
+  device.
 
 ## User-installed extensions (legacy dispatcher)
 

@@ -22,7 +22,12 @@ What we hook: `WebViewClient.shouldInterceptRequest(WebView, WebResourceRequest)
 
 ## Cosmetic filtering
 
-`##` / `#@#` / `#$#` rules are parsed and counted (dashboard/engine stats) but **not applied**. Applying them requires injecting CSS/JS per page (e.g. `evaluateJavascript` inserting a `<style>`), which would (a) run page-privileged script on every site, contradicting the no-injection stance for *our* code, and (b) flash unhidden content. Brave/uBO do this inside Chromium where it is safe; WebView offers no author-stylesheet API. Network blocking is the milestone-1 mechanism; cosmetic support is future work behind an explicit design review.
+Cosmetic support is **partial and not yet verified on a device**.
+
+- uBO's domain-specific element-hiding selectors (`##`, `#@#` exceptions) are applied in the **main frame only**. The host replays uBO's own content-script bootstrap message to the background, and uBO applies the resulting CSS through `tabs.insertCSS`. The host injects it as a `<style>` element with a JSON-quoted body and a SHA-256 key, so repeated triggers replace the sheet instead of stacking copies.
+- **Not applied:** generic (page-DOM-dependent) selectors, procedural filters, `#$#` style rules, scriptlets (`+js`), and iframe content. These need page-side scripts, and tab WebViews must not get a JavaScript bridge (see SECURITY.md).
+- Because the sheet is inserted after load, hidden elements may flash briefly before the rule applies. Document-start injection would avoid that, but it requires a page-side script, so it is not used.
+- Cosmetic counts shown in the dashboard are not yet wired to live hits and are not claimed as blocked content.
 
 ## Request-type fidelity
 
