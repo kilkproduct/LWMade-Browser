@@ -8,6 +8,7 @@ import android.net.Uri
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebStorage
 import android.webkit.WebView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -294,6 +295,7 @@ class BrowserViewModel(
             override fun onPageFinished(url: String, title: String) {
                 deps.extensionRuntime.onTabPageFinished(tabId, url)
                 val webView = pool.peek(tabId)
+                captureThumbnail(tabId)
                 tabManager.updateTab(tabId) {
                     it.copy(
                         url = url,
@@ -473,6 +475,11 @@ class BrowserViewModel(
      * on the main thread. Does nothing if the WebView has no size yet (for
      * example, it has never been shown).
      */
+    /** Refreshes previews for every tab whose WebView is live and laid out. */
+    fun captureAllThumbnails() {
+        tabs.value.forEach { captureThumbnail(it.id) }
+    }
+
     fun captureThumbnail(tabId: String) {
         val webView = pool.peek(tabId) ?: return
         val width = webView.width
@@ -497,6 +504,8 @@ class BrowserViewModel(
     }
 
     fun selectTab(id: String) {
+        // Keep a fresh preview of the tab being left, so the switcher shows what the user last saw.
+        activeTabId.value?.takeIf { it != id }?.let { captureThumbnail(it) }
         tabManager.selectTab(id)
         syncBookmarkState()
     }
@@ -716,11 +725,23 @@ class BrowserViewModel(
                 pool.peek(activeTabId.value ?: "")?.clearHistory()
             }
             if (cookiesAndCache) {
+                // Cookies are process-wide in WebView; flush so the removal is persisted.
                 CookieManager.getInstance().removeAllCookies(null)
                 CookieManager.getInstance().flush()
-                // WebView cache is shared across tabs; clear via any live WebView,
-                // otherwise create-and-destroy is wasteful — skip when no tabs exist.
-                tabs.value.forEach { tab -> pool.peek(tab.id)?.clearCache(true) }
+                // localStorage and WebSQL (HTML5 storage APIs) are process-wide too.
+                WebStorage.getInstance().deleteAllData()
+                // The HTTP cache is shared, but clearCache is an instance call. Use a live
+                // WebView when one exists, otherwise a short-lived one, so the cache is
+                // cleared even when no tab is open.
+                val live = tabs.value.firstNotNullOfOrNull { tab -> pool.peek(tab.id) }
+                if (live != null) {
+                    live.clearCache(true)
+                } else {
+                    WebView(deps.appContext).apply {
+                        clearCache(true)
+                        destroy()
+                    }
+                }
             }
             if (downloads) {
                 val manager = deps.appContext.getSystemService(DownloadManager::class.java)

@@ -70,9 +70,10 @@ fun TabsScreen(
     val thumbnails by viewModel.thumbnails.collectAsState()
     var privateSegment by remember { mutableStateOf(false) }
 
-    // Refresh the preview of the tab the user is leaving.
+    // Refresh previews of live tabs when the switcher opens. Tabs without a laid-out
+    // WebView are skipped and keep their monogram.
     LaunchedEffect(Unit) {
-        viewModel.activeTabId.value?.let { viewModel.captureThumbnail(it) }
+        viewModel.captureAllThumbnails()
     }
 
     val normalCount = tabs.count { !it.isPrivate }

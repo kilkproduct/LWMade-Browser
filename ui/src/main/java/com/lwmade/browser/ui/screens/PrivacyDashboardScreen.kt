@@ -415,7 +415,7 @@ private fun ClearDataDialog(
         text = {
             Column {
                 CheckRow("Browsing history", history) { history = it }
-                CheckRow("Cookies & cache", cookiesAndCache) { cookiesAndCache = it }
+                CheckRow("Cookies, site storage & cache", cookiesAndCache) { cookiesAndCache = it }
                 CheckRow("Download records & files (via Download Manager)", downloads) { downloads = it }
                 Text(
                     "Bookmarks, settings and filter lists are kept.",
