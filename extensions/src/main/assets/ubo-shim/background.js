@@ -465,8 +465,16 @@ window.__lwmadeWebRequest = function (detailsJson) {
                 try { console.warn('[lwmade-vobj] url=' + details.url + ' res=' + JSON.stringify(result)); } catch (e2) {}
             }
         }
-        results.push(result === undefined ? 'u' : (result && result.cancel === true ? 'C' : 'o'));
-        if (result && result.cancel === true) { cancel = true; break; }
+        // uBO blocks many ad scripts via $redirect rules (e.g.
+        // googlesyndication -> web_accessible_resources/noopjs): traffic
+        // then returns { redirectUrl } instead of { cancel: true }. The
+        // host cannot serve extension-resource redirects (no WAR
+        // plumbing), and those redirects are block-equivalents for ad
+        // scripts, so treat redirectUrl verdicts as blocks — matching
+        // Chrome's first-decisive-verdict listener semantics.
+        var isBlock = result && (result.cancel === true || typeof result.redirectUrl === 'string');
+        results.push(result === undefined ? 'u' : (isBlock ? 'C' : 'o'));
+        if (isBlock) { cancel = true; break; }
     }
     if (typeof window.__lwmadeVerdictLogCount !== 'number') { window.__lwmadeVerdictLogCount = 0; }
     if (window.__lwmadeVerdictLogCount < 8 || cancel) {
