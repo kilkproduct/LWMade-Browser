@@ -1,21 +1,23 @@
 package com.lwmade.browser.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
@@ -28,12 +30,20 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,6 +53,12 @@ import com.lwmade.browser.privacy.UrlUtils
 import com.lwmade.browser.ui.Destination
 import com.lwmade.browser.ui.viewmodel.BrowserViewModel
 
+/**
+ * Tab switcher. Normal and private tabs are kept apart by a segment control,
+ * so private tabs never appear mixed into the normal list. Each card shows a
+ * preview captured when that tab was last on screen, or an identity mark if
+ * there is no preview yet.
+ */
 @Composable
 fun TabsScreen(
     viewModel: BrowserViewModel,
@@ -51,6 +67,17 @@ fun TabsScreen(
 ) {
     val tabs by viewModel.tabs.collectAsState()
     val activeTabId by viewModel.activeTabId.collectAsState()
+    val thumbnails by viewModel.thumbnails.collectAsState()
+    var privateSegment by remember { mutableStateOf(false) }
+
+    // Refresh the preview of the tab the user is leaving.
+    LaunchedEffect(Unit) {
+        viewModel.activeTabId.value?.let { viewModel.captureThumbnail(it) }
+    }
+
+    val normalCount = tabs.count { !it.isPrivate }
+    val privateCount = tabs.count { it.isPrivate }
+    val visibleTabs = tabs.filter { it.isPrivate == privateSegment }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -61,28 +88,51 @@ fun TabsScreen(
                 Icon(Icons.Default.ArrowBack, contentDescription = "Back to browser")
             }
             Text(
-                "Tabs (${tabs.size})",
+                "Tabs",
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = { viewModel.newTab(isPrivate = false); onDone() }) {
-                Icon(Icons.Default.Add, contentDescription = "New tab")
-            }
-            IconButton(onClick = { viewModel.newTab(isPrivate = true); onDone() }) {
-                Icon(Icons.Default.Lock, contentDescription = "New private tab")
+            IconButton(onClick = {
+                viewModel.newTab(isPrivate = privateSegment)
+                onDone()
+            }) {
+                Icon(
+                    Icons.Default.Add,
+                    contentDescription = if (privateSegment) "New private tab" else "New tab",
+                )
             }
         }
 
-        if (tabs.isEmpty()) {
+        TabRow(selectedTabIndex = if (privateSegment) 1 else 0) {
+            Tab(
+                selected = !privateSegment,
+                onClick = { privateSegment = false },
+                text = { Text("Tabs ($normalCount)") },
+            )
+            Tab(
+                selected = privateSegment,
+                onClick = { privateSegment = true },
+                text = { Text("Private ($privateCount)") },
+            )
+        }
+
+        if (visibleTabs.isEmpty()) {
             EmptyState(
                 icon = { Icon(Icons.Default.List, contentDescription = null, modifier = Modifier.size(34.dp)) },
-                title = "No open tabs",
-                body = "Open a tab to start browsing.",
+                title = if (privateSegment) "No private tabs" else "No open tabs",
+                body = if (privateSegment) {
+                    "Private tabs don't record history and aren't restored when you restart the app."
+                } else {
+                    "Open a tab to start browsing."
+                },
                 action = {
                     Button(
-                        onClick = { viewModel.newTab(isPrivate = false); onDone() },
-                        shape = MaterialTheme.shapes.medium,
-                    ) { Text("New tab") }
+                        onClick = {
+                            viewModel.newTab(isPrivate = privateSegment)
+                            onDone()
+                        },
+                        shape = MaterialTheme.shapes.extraSmall,
+                    ) { Text(if (privateSegment) "New private tab" else "New tab") }
                 },
             )
             return
@@ -95,10 +145,11 @@ fun TabsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            items(tabs, key = { it.id }) { tab ->
+            items(visibleTabs, key = { it.id }) { tab ->
                 TabCard(
                     modifier = Modifier.animateItem(),
                     tab = tab,
+                    preview = thumbnails[tab.id],
                     isActive = tab.id == activeTabId,
                     onClick = {
                         viewModel.selectTab(tab.id)
@@ -116,6 +167,7 @@ fun TabsScreen(
 private fun TabCard(
     modifier: Modifier = Modifier,
     tab: TabState,
+    preview: android.graphics.Bitmap?,
     isActive: Boolean,
     onClick: () -> Unit,
     onClose: () -> Unit,
@@ -128,21 +180,39 @@ private fun TabCard(
             .combinedClickable(onClick = onClick),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
-            containerColor = if (isActive) scheme.primaryContainer else scheme.surfaceContainerLow,
+            containerColor = scheme.surfaceContainerLow,
         ),
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(96.dp)
+                .background(scheme.surfaceContainerHighest),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (preview != null) {
+                Image(
+                    bitmap = preview.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
                 TabMonogram(tab, isActive)
-                Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
+            }
+        }
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = tab.displayTitle,
                         style = MaterialTheme.typography.titleSmall,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = UrlUtils.displayUrl(tab.url).ifBlank { "New Tab" },
+                        text = UrlUtils.displayUrl(tab.url).ifBlank { "New tab" },
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,
@@ -153,31 +223,19 @@ private fun TabCard(
                     Icon(Icons.Default.Close, contentDescription = "Close tab: ${tab.displayTitle}")
                 }
             }
-            if (tab.isPrivate || tab.blockedCount > 0 || isActive) {
+            if (isActive || tab.blockedCount > 0) {
                 Row(
-                    modifier = Modifier.padding(top = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (tab.isPrivate) {
-                        Text(
-                            "Private",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = scheme.tertiary,
-                        )
+                    if (isActive) {
+                        Text("Current", style = MaterialTheme.typography.labelMedium, color = scheme.primary)
                     }
                     if (tab.blockedCount > 0) {
                         Text(
                             "${tab.blockedCount} blocked",
                             style = MaterialTheme.typography.labelMedium,
-                            color = scheme.primary,
-                        )
-                    }
-                    if (isActive) {
-                        Text(
-                            "Current",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = scheme.primary,
+                            color = scheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -187,10 +245,9 @@ private fun TabCard(
 }
 
 /**
- * 40dp identity medallion for a tab (no favicons are persisted): a lock for
- * private tabs, otherwise the title's initial. The active tab's medallion
- * uses the primary fill, and the card also carries a "Current" text label,
- * so the active state never relies on color alone.
+ * Identity mark used when a tab has no preview yet: a lock for private tabs,
+ * otherwise the title's initial. The active tab uses the primary fill, and the
+ * card also carries a "Current" label, so the state never relies on colour.
  */
 @Composable
 private fun TabMonogram(tab: TabState, isActive: Boolean) {
@@ -198,7 +255,7 @@ private fun TabMonogram(tab: TabState, isActive: Boolean) {
     val background = when {
         tab.isPrivate -> scheme.tertiaryContainer
         isActive -> scheme.primary
-        else -> scheme.surfaceContainerHighest
+        else -> scheme.surfaceContainerHigh
     }
     Box(
         modifier = Modifier.size(40.dp).background(background, CircleShape),

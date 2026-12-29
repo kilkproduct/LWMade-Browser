@@ -133,6 +133,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                     Destination.SETTINGS -> SettingsScreen(
                         viewModel = viewModel,
                         onBack = { openBrowser() },
+                        onOpenDestination = { destination = it },
                     )
                     Destination.PRIVACY -> PrivacyDashboardScreen(
                         viewModel = viewModel,

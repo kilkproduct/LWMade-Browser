@@ -3,6 +3,7 @@ package com.lwmade.browser.ui.viewmodel
 import android.app.DownloadManager
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
 import android.view.View
 import android.webkit.CookieManager
@@ -156,6 +157,13 @@ class BrowserViewModel(
 
     private val _fullscreen = MutableStateFlow<FullscreenState?>(null)
     val fullscreen: StateFlow<FullscreenState?> = _fullscreen.asStateFlow()
+
+    /**
+     * Last captured preview per tab id, for the tab switcher. Held in memory
+     * only: never written to disk, and dropped when the tab closes.
+     */
+    private val _thumbnails = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
+    val thumbnails: StateFlow<Map<String, Bitmap>> = _thumbnails.asStateFlow()
 
     private val downloadHandler = DownloadHandler(deps.appContext, deps.downloadRepository)
     private val pendingNavigations = mutableMapOf<String, String>()
@@ -459,6 +467,28 @@ class BrowserViewModel(
         if (webView.progress in 1..99) webView.stopLoading() else webView.reload()
     }
 
+    /**
+     * Snapshots a tab's WebView at quarter scale for the tab switcher. Must run
+     * on the main thread. Does nothing if the WebView has no size yet (for
+     * example, it has never been shown).
+     */
+    fun captureThumbnail(tabId: String) {
+        val webView = pool.peek(tabId) ?: return
+        val width = webView.width
+        val height = webView.height
+        if (width <= 0 || height <= 0) return
+        val scale = 0.25f
+        val bitmap = Bitmap.createBitmap(
+            (width * scale).toInt().coerceAtLeast(1),
+            (height * scale).toInt().coerceAtLeast(1),
+            Bitmap.Config.RGB_565,
+        )
+        val canvas = Canvas(bitmap)
+        canvas.scale(scale, scale)
+        webView.draw(canvas)
+        _thumbnails.update { it + (tabId to bitmap) }
+    }
+
     fun newTab(isPrivate: Boolean = false, url: String = ""): TabState {
         val tab = tabManager.createTab(isPrivate = isPrivate, url = url)
         if (url.isNotBlank()) pendingNavigations[tab.id] = url
@@ -474,6 +504,7 @@ class BrowserViewModel(
         pool.peek(id)?.let { deps.extensionRuntime.retireWebView(it) }
         pool.destroy(id)
         defaultUserAgents.remove(id)
+        _thumbnails.update { it - id }
         pendingNavigations.remove(id)
         tabManager.closeTab(id)
         syncBookmarkState()
@@ -531,6 +562,26 @@ class BrowserViewModel(
 
     fun openBookmark(bookmark: Bookmark) {
         loadUrlInTab(activeTab?.id ?: newTab().id, bookmark.url)
+    }
+
+    /** Saves a renamed bookmark. Only web addresses are accepted. */
+    fun updateBookmark(bookmark: Bookmark, title: String, url: String) {
+        val trimmedUrl = url.trim()
+        if (!com.lwmade.browser.privacy.UrlUtils.isHttpOrHttps(trimmedUrl)) {
+            showMessage("Enter a web address that starts with https://")
+            return
+        }
+        viewModelScope.launch {
+            val saved = try {
+                deps.bookmarkRepository.update(bookmark.copy(title = title.trim(), url = trimmedUrl))
+            } catch (e: android.database.sqlite.SQLiteConstraintException) {
+                showMessage("That address is already bookmarked")
+                return@launch
+            }
+            showMessage(if (saved) "Bookmark saved" else "That bookmark no longer exists")
+            refreshBookmarks()
+            syncBookmarkState()
+        }
     }
 
     fun deleteBookmark(bookmark: Bookmark) {

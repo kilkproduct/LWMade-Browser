@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -60,16 +61,35 @@ fun DownloadsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
             return
         }
 
+        val active = downloads.filter { it.status in ACTIVE_STATUSES }
+        val finished = downloads.filter { it.status == DownloadStatus.SUCCESSFUL }
+        val failed = downloads.filter { it.status !in ACTIVE_STATUSES && it.status != DownloadStatus.SUCCESSFUL }
+
         LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(downloads, key = { it.id }) { record ->
-                DownloadRow(
-                    record = record,
-                    onOpen = { viewModel.openDownload(record) },
-                    onDelete = { viewModel.deleteDownload(record) },
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-            }
+            downloadSection("Active", active, viewModel)
+            downloadSection("Finished", finished, viewModel)
+            downloadSection("Failed or unknown", failed, viewModel)
         }
+    }
+}
+
+private val ACTIVE_STATUSES = setOf(DownloadStatus.PENDING, DownloadStatus.RUNNING, DownloadStatus.PAUSED)
+
+/** One titled group of download rows. Empty groups are not shown. */
+private fun LazyListScope.downloadSection(
+    title: String,
+    records: List<DownloadRecord>,
+    viewModel: BrowserViewModel,
+) {
+    if (records.isEmpty()) return
+    item { SectionHeader(title) }
+    items(records, key = { it.id }) { record ->
+        DownloadRow(
+            record = record,
+            onOpen = { viewModel.openDownload(record) },
+            onDelete = { viewModel.deleteDownload(record) },
+        )
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
     }
 }
 
