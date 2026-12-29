@@ -1126,11 +1126,10 @@ class ExtensionRuntime(
                 "storage.local.set" -> {
                     val store = jsonStorage ?: return replyLater(null, null)
                     val items = payload.optJSONObject("items") ?: JSONObject()
-                    // Defense in depth (the shim already drops these): never
-                    // persist values whose serialization is huge — rewriting
-                    // the whole store file around a multi-MB value per set
-                    // stalls background boot. The set still reports success;
-                    // the value lives on in the page-side cache only.
+                    // Sanity cap only. Large values (uBO's compiled list caches,
+                    // a few MB) are stored in their own files by ExtensionJsonStorage,
+                    // so they are persisted rather than dropped. Values above the cap
+                    // are skipped, and the set still reports success.
                     val kept = JSONObject()
                     items.keys().forEach { key ->
                         val value = items.opt(key)
@@ -1814,7 +1813,7 @@ class ExtensionRuntime(
         const val WINDOW_ID = 1
         private const val LOG_TAG = "LwmadeUbo"
         private const val LARGE_BRIDGE_MESSAGE_CHARS = 2_000_000
-        private const val MAX_PERSIST_VALUE_CHARS = 4_000_000
+        private const val MAX_PERSIST_VALUE_CHARS = 32_000_000
 
         private const val SHIM_BACKGROUND_ASSET = "ubo-shim/background.js"
         private const val MAX_CACHE_ENTRIES = 4096

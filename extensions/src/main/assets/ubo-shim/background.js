@@ -308,13 +308,10 @@ function storageArea(area) {
                 cb = args.pop();
             }
             var items = (args[0] && typeof args[0] === 'object') ? args[0] : {};
-            // uBO mirrors its whole compiled/selfie cache into storage.local
-            // on the boot path and awaits the write. Multi-MB values crossing
-            // the bridge make the host re-serialize its entire store per set
-            // (quadratic — minutes on slow hardware) and stall first boot.
-            // The page-side fast cache (IndexedDB) still holds these values
-            // for the session, so not persisting oversized ones is safe:
-            // they are simply re-fetched/recompiled on a later boot.
+            // uBO mirrors its compiled/selfie cache (a few MB) into storage.local.
+            // The host stores large values in their own files, so they persist
+            // across boots and the filter lists are not recompiled every start.
+            // Only values above a sanity cap are skipped.
             var kept = {};
             var dropped = [];
             var keys = Object.keys(items);
@@ -323,7 +320,7 @@ function storageArea(area) {
                 var serialized;
                 try { serialized = JSON.stringify(items[key]); } catch (e) { serialized = undefined; }
                 var size = serialized === undefined ? 0 : serialized.length;
-                if (size > 1000000) {
+                if (size > 32000000) {
                     dropped.push(key + '=' + size);
                 } else {
                     kept[key] = items[key];
