@@ -45,6 +45,10 @@ jobs:
         run: |
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      # Executes the real WebRTC/canvas shield script (fingerprint_shield.js)
+      # against a mock RTCPeerConnection. Node ships on ubuntu-latest.
+      - name: Fingerprint shield JS tests (node)
+        run: node --test browser/src/test/js/*.test.js
       - name: Unit tests (all modules)
         run: ./gradlew testDebugUnitTest --stacktrace
       - name: Install NDK
