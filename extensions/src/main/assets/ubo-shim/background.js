@@ -333,8 +333,8 @@ function storageArea(area) {
                 console.warn('[lwmade] storage.set not persisting oversized values: ' + dropped.join(', '));
             }
             if (Object.prototype.hasOwnProperty.call(items, 'availableFilterLists')) {
-                // uBO persists this from loadFilterLists onDone, after
-                // freeze() — a second engine-ready signal.
+                // uBO persists this from loadFilterLists onDone, right
+                // after freeze() — the engine-ready signal.
                 window.__lwmadeEngineReady = true;
             }
             bridgeCall(area + '.set', { items: kept }, cb ? function (value) { cb(value); } : null);
@@ -412,11 +412,13 @@ function wrEvent(eventName) {
             if (typeof fn !== 'function') { return; }
             wrListeners[eventName].push({ fn: fn, filters: filters || null });
             console.warn('[lwmade] wr listen ' + eventName + ' count=' + wrListeners[eventName].length);
-            if (eventName === 'onHeadersReceived') {
-                // webRequest.start() registers this only after the
-                // filtering engines are frozen and ready.
-                window.__lwmadeEngineReady = true;
-            }
+            // NOTE: onHeadersReceived registration is NOT used as an
+            // engine-ready signal: in this host it fires seconds before
+            // freeze() has populated the filtering tries (observed
+            // buckets=0), and pre-freeze allow verdicts get cached by
+            // uBO's per-tab result cache. The availableFilterLists
+            // storage write in loadFilterLists' onDone — issued right
+            // after freeze() — is the only readiness signal.
         },
         removeListener: function (fn) {
             var list = wrListeners[eventName];
