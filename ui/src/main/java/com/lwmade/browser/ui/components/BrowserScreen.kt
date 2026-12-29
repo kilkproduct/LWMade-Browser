@@ -1,6 +1,7 @@
 package com.lwmade.browser.ui.components
 
 import android.content.Intent
+import android.net.Uri
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
@@ -12,26 +13,26 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircle
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowForward
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.semantics.semantics
+import com.lwmade.browser.ui.screens.EmptyState
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -57,24 +58,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.lwmade.browser.browser.TabState
 import com.lwmade.browser.ui.Destination
-import com.lwmade.browser.ui.screens.EmptyState
 import com.lwmade.browser.ui.viewmodel.BrowserViewModel
 
 /**
- * The main browser surface, laid out like a standard mobile browser:
- *
- *  - top: one compact address row (address field, page security/blocking
- *    indicator, reload or stop) and a thin load-progress line;
- *  - middle: the new-tab page when the tab has no address, otherwise the
- *    active tab's WebView;
- *  - bottom: back, forward, new tab, tab switcher, and the overflow menu.
- *
- * Hidden tabs keep their WebViews in the pool (state kept); switching
- * re-parents the WebView into the single AndroidView container.
+ * The main browser surface: toolbar + omnibox on top, the active tab's
+ * WebView below. Hidden tabs keep their WebViews in the pool (state kept);
+ * switching re-parents the WebView into the single AndroidView container.
  */
 @Composable
 fun BrowserScreen(
@@ -92,26 +86,26 @@ fun BrowserScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (activeTab != null) {
-            TopBar(viewModel = viewModel, tab = activeTab, onOpenDestination = onOpenDestination)
+            BrowserToolbar(
+                viewModel = viewModel,
+                tab = activeTab,
+                tabCount = tabs.size,
+                isBookmarked = isBookmarked,
+                onOpenDestination = onOpenDestination,
+            )
             if (activeTab.loading) {
                 LinearProgressIndicator(
                     progress = { (activeTab.progress.coerceIn(0, 100)) / 100f },
                     modifier = Modifier.fillMaxWidth(),
                 )
-            } else {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            when {
-                activeTab == null -> EmptyTabsState(viewModel = viewModel)
-                activeTab.url.isBlank() -> HomeScreen(
-                    viewModel = viewModel,
-                    isPrivate = activeTab.isPrivate,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                else -> WebViewHost(viewModel = viewModel, tab = activeTab)
+            if (activeTab == null) {
+                EmptyTabsState(viewModel = viewModel)
+            } else {
+                WebViewHost(viewModel = viewModel, tab = activeTab)
             }
 
             // Main-frame load failure: cover WebView's blank error page with a
@@ -129,7 +123,7 @@ fun BrowserScreen(
                     Box(
                         modifier = Modifier
                             .size(64.dp)
-                            .background(MaterialTheme.colorScheme.errorContainer, CircleShape),
+                            .background(MaterialTheme.colorScheme.errorContainer, androidx.compose.foundation.shape.CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -152,7 +146,7 @@ fun BrowserScreen(
                     )
                     Button(
                         onClick = { viewModel.reloadOrStop() },
-                        shape = MaterialTheme.shapes.extraSmall,
+                        shape = MaterialTheme.shapes.medium,
                     ) {
                         Icon(
                             Icons.Default.Refresh,
@@ -171,24 +165,15 @@ fun BrowserScreen(
                 )
             }
         }
-
-        if (activeTab != null) {
-            BottomBar(
-                viewModel = viewModel,
-                tab = activeTab,
-                tabCount = tabs.size,
-                isBookmarked = isBookmarked,
-                onOpenDestination = onOpenDestination,
-            )
-        }
     }
 }
 
 @Composable
 private fun WebViewHost(viewModel: BrowserViewModel, tab: TabState) {
+    val context = LocalContext.current
     val containerRef = remember { mutableStateOf<FrameLayout?>(null) }
-    // Match the WebView's own background to the theme surface so a still-loading
-    // page does not flash a stark white slab in dark mode.
+    // Match the WebView's own background to the theme surface so a new tab /
+    // still-loading page does not flash a stark white slab in dark mode.
     val surfaceColor = MaterialTheme.colorScheme.surface.toArgb()
 
     LaunchedEffect(tab.id, tab.webViewGeneration) {
@@ -206,6 +191,7 @@ private fun WebViewHost(viewModel: BrowserViewModel, tab: TabState) {
                 frame.addView(webView)
             }
         }
+        // Honor "desktop mode by default" for first display of new tabs.
     }
 
     AndroidView(
@@ -244,11 +230,11 @@ private fun EmptyTabsState(viewModel: BrowserViewModel) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Button(
                     onClick = { viewModel.newTab(isPrivate = false) },
-                    shape = MaterialTheme.shapes.extraSmall,
+                    shape = MaterialTheme.shapes.medium,
                 ) { Text("New tab") }
                 OutlinedButton(
                     onClick = { viewModel.newTab(isPrivate = true) },
-                    shape = MaterialTheme.shapes.extraSmall,
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.padding(top = 8.dp),
                 ) {
                     Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
@@ -259,55 +245,204 @@ private fun EmptyTabsState(viewModel: BrowserViewModel) {
     )
 }
 
-/** Top row: address field, blocking indicator, reload or stop. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TopBar(
+private fun BrowserToolbar(
     viewModel: BrowserViewModel,
     tab: TabState,
+    tabCount: Int,
+    isBookmarked: Boolean,
     onOpenDestination: (Destination) -> Unit,
 ) {
+    val context = LocalContext.current
+    var menuExpanded by remember { mutableStateOf(false) }
     var privacySheetOpen by remember { mutableStateOf(false) }
     val engineStats by viewModel.engineStats.collectAsState()
     val appSettings by viewModel.settings.collectAsState()
 
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AddressBar(
-            tabId = tab.id,
-            url = tab.url,
-            isPrivate = tab.isPrivate,
-            onNavigate = { viewModel.navigateTo(it) },
-            modifier = Modifier.weight(1f),
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = { viewModel.goBack() }, enabled = tab.canGoBack) {
+                Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+            }
+            IconButton(onClick = { viewModel.goForward() }, enabled = tab.canGoForward) {
+                Icon(Icons.Default.ArrowForward, contentDescription = "Forward")
+            }
+            AddressBar(
+                tabId = tab.id,
+                url = tab.url,
+                isPrivate = tab.isPrivate,
+                onNavigate = { viewModel.navigateTo(it) },
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = { viewModel.reloadOrStop() }) {
+                if (tab.loading) {
+                    Icon(Icons.Default.Close, contentDescription = "Stop loading")
+                } else {
+                    Icon(Icons.Default.Refresh, contentDescription = "Reload")
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { privacySheetOpen = true }) {
+                    Icon(
+                        Icons.Default.Lock,
+                        contentDescription = "Privacy protection",
+                        tint = if (tab.blockedCount > 0) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                if (tab.blockedCount > 0) {
+                    Text(
+                        "${tab.blockedCount} blocked",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (tab.isPrivate) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .semantics(mergeDescendants = true) {},
+                    ) {
+                        Icon(
+                            Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            "Private",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
+                    }
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { viewModel.toggleBookmark() }) {
+                    Icon(
+                        Icons.Default.Star,
+                        contentDescription = if (isBookmarked) "Remove bookmark" else "Bookmark this page",
+                        tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                IconButton(onClick = { viewModel.newTab(isPrivate = false) }) {
+                    Icon(Icons.Default.Add, contentDescription = "New tab")
+                }
+                IconButton(onClick = { onOpenDestination(Destination.TABS) }) {
+                    BadgedBox(badge = {
+                        if (tabCount > 1) Badge { Text(tabCount.toString()) }
+                    }) {
+                        Icon(Icons.Default.List, contentDescription = "Tabs ($tabCount open)")
+                    }
+                }
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Menu")
+                    }
+                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        fun close() { menuExpanded = false }
+                        DropdownMenuItem(
+                            text = { Text("New tab") },
+                            leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                            onClick = { close(); viewModel.newTab(isPrivate = false) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("New private tab") },
+                            leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                            onClick = { close(); viewModel.newTab(isPrivate = true) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Share page…") },
+                            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                            onClick = {
+                                close()
+                                if (tab.url.isNotBlank()) {
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, tab.title)
+                                        putExtra(Intent.EXTRA_TEXT, tab.url)
+                                    }
+                                    // No handler installed (or chooser blocked): say so
+                                    // instead of crashing into the void.
+                                    try {
+                                        context.startActivity(Intent.createChooser(send, "Share page"))
+                                    } catch (e: Exception) {
+                                        viewModel.showMessage("No app can share this page")
+                                    }
+                                }
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (tab.desktopMode) "Request mobile site" else "Request desktop site") },
+                            onClick = { close(); viewModel.toggleDesktopMode(tab.id) },
+                        )
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("Bookmarks") },
+                            leadingIcon = { Icon(Icons.Default.Star, contentDescription = null) },
+                            onClick = { close(); onOpenDestination(Destination.BOOKMARKS) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("History") },
+                            leadingIcon = { Icon(Icons.Default.DateRange, contentDescription = null) },
+                            onClick = { close(); onOpenDestination(Destination.HISTORY) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Downloads") },
+                            leadingIcon = { Icon(Icons.Default.KeyboardArrowDown, contentDescription = null) },
+                            onClick = { close(); onOpenDestination(Destination.DOWNLOADS) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Extensions") },
+                            leadingIcon = { Icon(Icons.Default.AddCircle, contentDescription = null) },
+                            onClick = { close(); onOpenDestination(Destination.EXTENSIONS) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Privacy dashboard") },
+                            leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                            onClick = { close(); onOpenDestination(Destination.PRIVACY) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Settings") },
+                            leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                            onClick = { close(); onOpenDestination(Destination.SETTINGS) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("About") },
+                            leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                            onClick = { close(); onOpenDestination(Destination.ABOUT) },
+                        )
+                    }
+                }
+            }
+        }
+        HorizontalDivider()
+    }
+
+    if (tab.desktopMode) {
+        Text(
+            "Desktop mode",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
         )
-        IconButton(onClick = { privacySheetOpen = true }) {
-            BadgedBox(badge = {
-                if (tab.blockedCount > 0) Badge { Text(tab.blockedCount.coerceAtMost(999).toString()) }
-            }) {
-                Icon(
-                    Icons.Default.Lock,
-                    contentDescription = if (tab.blockedCount > 0) {
-                        "Privacy protection, ${tab.blockedCount} blocked in this tab"
-                    } else {
-                        "Privacy protection"
-                    },
-                    tint = if (tab.blockedCount > 0) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-            }
-        }
-        IconButton(onClick = { viewModel.reloadOrStop() }) {
-            if (tab.loading) {
-                Icon(Icons.Default.Close, contentDescription = "Stop loading")
-            } else {
-                Icon(Icons.Default.Refresh, contentDescription = "Reload")
-            }
-        }
     }
 
     if (privacySheetOpen) {
@@ -341,138 +476,8 @@ private fun TopBar(
                             privacySheetOpen = false
                             onOpenDestination(Destination.PRIVACY)
                         },
-                        shape = MaterialTheme.shapes.extraSmall,
+                        shape = MaterialTheme.shapes.medium,
                     ) { Text("Privacy dashboard") }
-                }
-            }
-        }
-    }
-}
-
-/** Bottom bar: back, forward, new tab, tab switcher, overflow menu. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun BottomBar(
-    viewModel: BrowserViewModel,
-    tab: TabState,
-    tabCount: Int,
-    isBookmarked: Boolean,
-    onOpenDestination: (Destination) -> Unit,
-) {
-    val context = LocalContext.current
-    var menuExpanded by remember { mutableStateOf(false) }
-
-    Column {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = { viewModel.goBack() }, enabled = tab.canGoBack) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "Back")
-            }
-            IconButton(onClick = { viewModel.goForward() }, enabled = tab.canGoForward) {
-                Icon(Icons.Default.ArrowForward, contentDescription = "Forward")
-            }
-            IconButton(onClick = { viewModel.newTab(isPrivate = tab.isPrivate) }) {
-                Icon(Icons.Default.Add, contentDescription = if (tab.isPrivate) "New private tab" else "New tab")
-            }
-            IconButton(onClick = { onOpenDestination(Destination.TABS) }) {
-                BadgedBox(badge = {
-                    if (tabCount > 1) Badge { Text(tabCount.toString()) }
-                }) {
-                    Icon(Icons.Default.List, contentDescription = "Tabs ($tabCount open)")
-                }
-            }
-            Box {
-                IconButton(onClick = { menuExpanded = true }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "Menu")
-                }
-                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                    fun close() { menuExpanded = false }
-                    DropdownMenuItem(
-                        text = { Text("New tab") },
-                        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
-                        onClick = { close(); viewModel.newTab(isPrivate = false) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("New private tab") },
-                        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
-                        onClick = { close(); viewModel.newTab(isPrivate = true) },
-                    )
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text(if (isBookmarked) "Remove bookmark" else "Bookmark this page") },
-                        leadingIcon = { Icon(Icons.Default.Star, contentDescription = null) },
-                        enabled = tab.url.isNotBlank(),
-                        onClick = { close(); viewModel.toggleBookmark() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Share page") },
-                        leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
-                        enabled = tab.url.isNotBlank(),
-                        onClick = {
-                            close()
-                            val send = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, tab.title)
-                                putExtra(Intent.EXTRA_TEXT, tab.url)
-                            }
-                            // No handler installed (or chooser blocked): say so
-                            // instead of failing silently.
-                            try {
-                                context.startActivity(Intent.createChooser(send, "Share page"))
-                            } catch (e: Exception) {
-                                viewModel.showMessage("No app can share this page")
-                            }
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Desktop site") },
-                        leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                        trailingIcon = {
-                            if (tab.desktopMode) Icon(Icons.Default.Check, contentDescription = "On")
-                        },
-                        onClick = { close(); viewModel.toggleDesktopMode(tab.id) },
-                    )
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text("Bookmarks") },
-                        leadingIcon = { Icon(Icons.Default.Star, contentDescription = null) },
-                        onClick = { close(); onOpenDestination(Destination.BOOKMARKS) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("History") },
-                        leadingIcon = { Icon(Icons.Default.DateRange, contentDescription = null) },
-                        onClick = { close(); onOpenDestination(Destination.HISTORY) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Downloads") },
-                        leadingIcon = { Icon(Icons.Default.KeyboardArrowDown, contentDescription = null) },
-                        onClick = { close(); onOpenDestination(Destination.DOWNLOADS) },
-                    )
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text("Extensions") },
-                        leadingIcon = { Icon(Icons.Default.AddCircle, contentDescription = null) },
-                        onClick = { close(); onOpenDestination(Destination.EXTENSIONS) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Privacy") },
-                        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
-                        onClick = { close(); onOpenDestination(Destination.PRIVACY) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Settings") },
-                        leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                        onClick = { close(); onOpenDestination(Destination.SETTINGS) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("About") },
-                        leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
-                        onClick = { close(); onOpenDestination(Destination.ABOUT) },
-                    )
                 }
             }
         }
