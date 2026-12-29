@@ -853,7 +853,7 @@ class ExtensionRuntime(
                             (decoded.startsWith("script=") && cur.startsWith("script=") &&
                                 decoded.length > cur.length)
                         if (better) {
-                            engineDiag = decoded.take(400)
+                            engineDiag = decoded.take(700)
                             Log.d(LOG_TAG, "engDiag=" + engineDiag)
                         }
                     }
@@ -1873,6 +1873,45 @@ class ExtensionRuntime(
                     out+=' noType3='+probe('no_type',3); stamp(out);
                     out+=' notReady='+snfe.notReady+' buckets='+(snfe.bitsToBucket?snfe.bitsToBucket.size:'?')+' canWASM='+(window.vAPI?String(window.vAPI.canWASM):'?')+' uaChrome='+(/Chrome\//.test(navigator.userAgent)?'1':'0')+' href='+location.href;
                     stamp(out);
+                    return import(location.origin + '/js/background.js').then(function(bm){
+                      var ub = bm.default;
+                      try {
+                        var tids = Array.from(ub.pageStores.keys());
+                        var tid = tids.length ? tids[0] : 4;
+                        out += ' tids=' + tids.join(',').slice(0,30);
+                        stamp(out);
+                        var tc = ub.tabContextManager.mustLookup(tid);
+                        out += ' adv=' + ub.userSettings.advancedUserEnabled;
+                        out += ' urlSw=' + ub.getNetFilteringSwitch('https://example.com/');
+                        out += ' tabSw=' + tc.getNetFilteringSwitch();
+                        out += ' nwl=' + ub.netWhitelist.size;
+                        stamp(out);
+                        var ps = ub.pageStores.get(tid);
+                        out += ' ps=' + (ps ? 'y' : 'n');
+                        if ( ps ) {
+                          out += ' psSw=' + ps.getNetFilteringSwitch();
+                          var f2 = new FC();
+                          f2.tabId = tid;
+                          f2.frameId = 0;
+                          f2.setDocOriginFromURL('https://example.com/');
+                          f2.setType('script');
+                          f2.setURL(U);
+                          out += ' fr=' + ps.filterRequest(f2);
+                          out += ' frFilter=' + String(f2.filter && f2.filter.raw || '').slice(0,40);
+                        }
+                        stamp(out);
+                      } catch(e) {
+                        out += ' bgErr=' + String(e && e.message || e).slice(0,60);
+                        stamp(out);
+                      }
+                      return import(location.origin + '/js/filtering-engines.js').then(function(em){
+                        try {
+                          out += ' fwZ=' + em.sessionFirewall.evaluateCellZY('example.com', 'pagead2.googlesyndication.com', 'script');
+                          out += ' ufZ=' + em.sessionURLFiltering.evaluateZ('example.com', U, 'script');
+                        } catch(e) { out += ' engErr=' + String(e && e.message || e).slice(0,60); }
+                        stamp(out);
+                      });
+                    });
                   });
                 });
               };
