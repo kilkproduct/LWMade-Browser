@@ -260,6 +260,7 @@ private fun EmptyTabsState(viewModel: BrowserViewModel) {
 }
 
 /** Top row: address field, blocking indicator, reload or stop. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TopBar(
     viewModel: BrowserViewModel,
