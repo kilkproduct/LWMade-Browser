@@ -37,6 +37,10 @@ WebView does not report Chromium-style request types. `ResourceTypeInference` co
 
 Native defenses (see PRIVACY.md table): third-party cookie blocking, geolocation setting, permission denial. On top of that, a document-start script (`FingerprintShield`) does **readback-only** filtering when fingerprint defenses are on: canvas/WebGL/audio readout perturbation seeded per session and site, font-measurement offsets, coarse `hardwareConcurrency`/`deviceMemory`/`colorDepth` values, generic WebGL GPU strings, and removal of private-address WebRTC ICE candidates. This is JavaScript-level mitigation — detectable by a determined site and therefore reported **Partial**, never Supported; it does not falsify displayed values. **Unsupported** (no usable hook, or changing it would break pages): screen size and DPR, timezone/locale override, font allowlisting (kept default UA intentionally; relay-less WebRTC still exposes the public IP during calls). Any future defense must state its mechanism and honest status; claiming native-equivalent protection for JS wrappers is rejected by policy.
 
+## File uploads
+
+WebView calls `onShowFileChooser` for `<input type=file>`. This app answers it with a system picker that offers only JPEG and PNG (see PRIVACY.md, "File uploads"). Camera capture is not offered. Pages asking only for other types receive a refusal message. Drag-and-drop uploads are not part of this path and are not tested.
+
 ## Extensions on WebView
 
 No extension runtime exists (see EXTENSIONS.md): no background execution, no `chrome.webRequest`, no isolated worlds, no browser-action surfaces beyond a stub host interface. The capability layer is honest scaffolding, not emulation.

@@ -1,14 +1,17 @@
 package com.lwmade.browser.browser
 
 import android.graphics.Bitmap
+import android.net.Uri
 import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
+import android.webkit.WebChromeClient.FileChooserParams
 import com.lwmade.browser.privacy.PermissionPolicy
 import com.lwmade.browser.privacy.SitePermission
 
@@ -20,7 +23,17 @@ interface WebChromeClientCallbacks {
     /** Fullscreen (custom view) entered — host should show [view]. */
     fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback)
     fun onHideCustomView() {}
+    /** A page opened a file picker. The host must pick a file (or cancel) and then resolve [request]. */
+    fun onFileChooserRequested(request: FileChooserRequest)
+    /** A page asked for a file type that cannot be uploaded safely. */
+    fun onUploadRefused(message: String)
 }
+
+/** A pending `<input type=file>` request. [callback] must be resolved exactly once. */
+class FileChooserRequest(
+    val callback: ValueCallback<Array<Uri>>,
+    val mimeTypes: List<String>,
+)
 
 /**
  * Chrome-client behaviour: progress/title/favicon plumbing, fullscreen video,
@@ -53,6 +66,21 @@ class LwmadeWebChromeClient(
 
     override fun onHideCustomView() {
         callbacks.onHideCustomView()
+    }
+
+    override fun onShowFileChooser(
+        webView: WebView,
+        filePathCallback: ValueCallback<Array<Uri>>,
+        fileChooserParams: FileChooserParams,
+    ): Boolean {
+        val types = UploadPolicy.offeredTypes(fileChooserParams.acceptTypes?.toList().orEmpty())
+        if (types == null) {
+            filePathCallback.onReceiveValue(null)
+            callbacks.onUploadRefused("This site asks for a file type that can't be uploaded here.")
+            return true
+        }
+        callbacks.onFileChooserRequested(FileChooserRequest(filePathCallback, types))
+        return true
     }
 
     override fun onGeolocationPermissionsShowPrompt(

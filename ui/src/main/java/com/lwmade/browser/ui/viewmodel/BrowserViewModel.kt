@@ -14,6 +14,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lwmade.browser.browser.DownloadHandler
 import com.lwmade.browser.browser.DownloadRisk
+import com.lwmade.browser.browser.FileChooserRequest
+import com.lwmade.browser.browser.UploadStager
 import com.lwmade.browser.browser.LwmadeWebChromeClient
 import com.lwmade.browser.browser.LwmadeWebViewClient
 import com.lwmade.browser.browser.TabManager
@@ -396,6 +398,17 @@ class BrowserViewModel(
 
             override fun onHideCustomView() {
                 hideFullscreen()
+            }
+
+            override fun onFileChooserRequested(request: FileChooserRequest) {
+                // Only one picker at a time: resolve any earlier request as cancelled.
+                _fileChooser.value?.callback?.onReceiveValue(null)
+                uploadStager.clearStaged()
+                _fileChooser.value = request
+            }
+
+            override fun onUploadRefused(message: String) {
+                showMessage(message)
             }
         }
 
@@ -1020,6 +1033,46 @@ class BrowserViewModel(
         viewModelScope.launch { deps.settingsRepository.setConfirmDownloads(confirm) }
 
     // -- Misc -------------------------------------------------------------------------
+
+    // -- Uploads -------------------------------------------------------------------
+
+    private val uploadStager = UploadStager(deps.appContext)
+    private val _fileChooser = MutableStateFlow<FileChooserRequest?>(null)
+
+    /** Set while a page waits for a file. The UI opens the picker and calls [onUploadPicked]. */
+    val fileChooser: StateFlow<FileChooserRequest?> = _fileChooser.asStateFlow()
+
+    /**
+     * The user picked files (or cancelled with an empty list). Each file is checked and
+     * stripped of metadata on a background thread. Originals are never modified. Refused
+     * files are reported and not uploaded.
+     */
+    fun onUploadPicked(uris: List<Uri>) {
+        val request = _fileChooser.value ?: return
+        _fileChooser.value = null
+        if (uris.isEmpty()) {
+            request.callback.onReceiveValue(null)
+            return
+        }
+        viewModelScope.launch {
+            val outcomes = withContext(Dispatchers.IO) { uris.map { uploadStager.stage(it) } }
+            val ok = outcomes.filterIsInstance<UploadStager.Outcome.Ok>()
+            val refused = outcomes.filterIsInstance<UploadStager.Outcome.Refused>()
+            val removed = ok.flatMap { it.removed }.distinct()
+            when {
+                refused.isNotEmpty() -> showMessage(refused.first().reason)
+                removed.isNotEmpty() -> showMessage("Metadata removed from the upload: ${removed.joinToString(", ")}")
+            }
+            request.callback.onReceiveValue(
+                if (ok.isEmpty()) null else ok.map { it.uri }.toTypedArray(),
+            )
+        }
+    }
+
+    /** Removes sanitized copies left by earlier sessions. Called once at startup. */
+    fun clearStagedUploads() {
+        viewModelScope.launch(Dispatchers.IO) { uploadStager.clearStaged() }
+    }
 
     fun showMessage(text: String) {
         _message.update { text }

@@ -50,6 +50,20 @@ Full detail: [WEBVIEW_LIMITATIONS.md](WEBVIEW_LIMITATIONS.md). Blocking via `sho
 
 On by default (security feature; disabling removes a real protection). Implemented with the API-26+ `WebView.setSafeBrowsingEnabled` toggle in `WebViewConfigurator`. What it sends is governed by Google's Safe Browsing protocol and the installed WebView provider — this app cannot audit Google's binary; the toggle exists precisely so users who distrust that trade-off can opt out. Verified: the toggle is wired to settings and applied to every WebView (`WebViewConfiguratorTest` covers the surrounding baseline on-device).
 
+## File uploads (metadata removal)
+
+When a site opens a file picker, the app offers **only JPEG and PNG images**. A page that asks only for other types (PDF, Office, video, audio, or anything else) gets no picker, so an unsanitized file cannot be uploaded through this path.
+
+Each picked file is read, its format is detected from its bytes (the file name and MIME type are not trusted), and a copy is written with metadata removed:
+
+- **JPEG**: EXIF (including GPS), XMP, comments and other application metadata segments are removed. Colour profile, JFIF and image data are kept byte for byte. Bytes after the end-of-image marker are removed.
+- **PNG**: text chunks (`tEXt`, `zTXt`, `iTXt`), `eXIf` and `tIME` chunks are removed. Image chunks are kept unchanged.
+- **Malformed or truncated files are refused** and not uploaded, with a message. They are never passed through unchanged.
+- **Originals are not modified or deleted.** Sanitized copies live in the app cache and are served through a FileProvider limited to that folder. They are deleted before the next picker opens and at app start.
+- Files over 25 MB are refused.
+
+Not covered: WebP, PDF, DOCX, MP3, MP4 and any other format; camera capture; drag-and-drop (not part of this path and not tested); uploads a page creates in JavaScript (for example a canvas or a generated Blob). Those paths do not go through the picker and are not sanitized. The removal is verified by JVM unit tests on synthetic files; it has not yet been checked on a device with real camera photos.
+
 ## Fingerprinting defenses
 
 Two layers: native settings where WebView exposes an API, and — when fingerprint defenses are on — a document-start script (`FingerprintShield`, androidx.webkit) that filters *readbacks* only (what a site can read out of canvas/WebGL/WebRTC), never the displayed rendering. Nothing is randomised per-load (that would increase uniqueness): canvas noise is seeded per app session, site and pixel position, so repeat visits to the same site read consistently within one app session. The seed changes after the app process restarts, so a site cannot link the same device across restarts. JS-level filtering is detectable by a determined site, so those rows are **Partial**, never **Supported**. The in-app dashboard mirrors this table (`FingerprintPolicy`).

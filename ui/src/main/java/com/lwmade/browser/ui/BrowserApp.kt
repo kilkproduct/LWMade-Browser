@@ -70,7 +70,23 @@ fun BrowserApp(viewModel: BrowserViewModel) {
             viewModel.clearMessage()
         }
     }
-    LaunchedEffect(Unit) { viewModel.resumeWebViews() }
+    LaunchedEffect(Unit) {
+        viewModel.resumeWebViews()
+        viewModel.clearStagedUploads()
+    }
+
+    // File picker for `<input type=file>`. Only image types that can be sanitized are offered.
+    val fileChooser by viewModel.fileChooser.collectAsState()
+    val pickFiles = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris -> viewModel.onUploadPicked(uris) }
+    LaunchedEffect(fileChooser) {
+        fileChooser?.let { request ->
+            // If no document picker is available, cancel the page's request instead of crashing.
+            runCatching { pickFiles.launch(request.mimeTypes.toTypedArray()) }
+                .onFailure { viewModel.onUploadPicked(emptyList()) }
+        }
+    }
 
     fun openBrowser() {
         destination = Destination.BROWSER
