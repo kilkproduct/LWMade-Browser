@@ -12,6 +12,7 @@ import android.webkit.WebView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lwmade.browser.browser.DownloadHandler
+import com.lwmade.browser.browser.DownloadRisk
 import com.lwmade.browser.browser.LwmadeWebChromeClient
 import com.lwmade.browser.browser.LwmadeWebViewClient
 import com.lwmade.browser.browser.TabManager
@@ -628,10 +629,17 @@ class BrowserViewModel(
         mimeType: String?,
         contentLength: Long,
     ) {
-        if (settings.value.confirmDownloads) {
-            _pendingDownload.value = PendingDownload(url, userAgent, contentDisposition, mimeType, contentLength)
+        val pending = PendingDownload(url, userAgent, contentDisposition, mimeType, contentLength)
+        val risky = DownloadRisk.classify(
+            DownloadHandler.sanitizeFileName(
+                android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType),
+            ),
+        ) == DownloadRisk.Level.CONFIRM
+        // Risky file types always ask first, even when "ask before downloading" is off.
+        if (settings.value.confirmDownloads || risky) {
+            _pendingDownload.value = pending
         } else {
-            startDownload(PendingDownload(url, userAgent, contentDisposition, mimeType, contentLength))
+            startDownload(pending)
         }
     }
 
