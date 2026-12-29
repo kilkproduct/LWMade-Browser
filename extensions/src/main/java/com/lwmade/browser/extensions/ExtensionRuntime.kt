@@ -97,8 +97,6 @@ class ExtensionRuntime(
     @Volatile private var installed: InstalledExtension? = null
     @Volatile private var extDir: File? = null
     @Volatile private var bgWebView: WebView? = null
-    @Volatile private var engineDiag: String = "pending"
-    @Volatile private var engineDiagAtMs: Long = 0L
     @Volatile private var manifestJson: JSONObject? = null
     @Volatile private var messagesJson: JSONObject? = null
 
@@ -225,22 +223,11 @@ class ExtensionRuntime(
                     }.ifEmpty { "empty" }
                 }
                 val selfieLen = snap.opt("selfie")?.toString()?.length ?: -1
-                // Probe results persist via the storage bridge and survive
-                // bg reloads; retain the furthest progress host-side.
-                val storedDiag = snap.optString("__lwmadeDiag", "")
-                if (storedDiag.isNotEmpty()) {
-                    val cur = engineDiag
-                    val better = diagRank(storedDiag) > diagRank(cur) ||
-                        (storedDiag.startsWith("script=") && cur.startsWith("script=") &&
-                            storedDiag.length > cur.length)
-                    if (better) engineDiag = storedDiag.take(700)
-                }
                 "storeN=${snap.length()} lists=$counts selfieLen=$selfieLen"
             }.getOrDefault("storeInfo=unavailable")
-            refreshEngineDiag()
             return "running=${running.get()} ready=$bgReady extDir=${extDir != null} " +
                 "storageListener=$storageListenerActive startedAtMs=$startedAtMs " +
-                "lastError=${lastBootError ?: "none"} $storeInfo engDiag=${engineDiag}"
+                "lastError=${lastBootError ?: "none"} $storeInfo"
         }
 
     // =========================================================================
@@ -812,61 +799,6 @@ class ExtensionRuntime(
             runCatching {
                 webView.evaluateJavascript(script) { value ->
                     parseWebRequestResult(value)
-                }
-            }
-        }
-    }
-
-    /**
-     * Diagnostic: ask the live uBO engine (via dynamic import of the same
-     * module URL the bg page loaded, hence the same singleton) to match a
-     * known-bad URL as several resource types. Separates engine-level
-     * matching from the traffic/page-store path above it. Result is cached
-     * and surfaced via [debugStatus]; refreshed at most every few seconds.
-     */
-    private fun diagRank(s: String): Int = when {
-        s.startsWith("script=") -> 3
-        s.startsWith("err=") -> 3
-        s.startsWith("stage2") -> 2
-        s.startsWith("stage1") -> 1
-        s.startsWith("stage0") -> 0
-        else -> -1
-    }
-
-    private fun refreshEngineDiag() {
-        if (!running.get()) return
-        val webView = bgWebView ?: return
-        if (webView in retiredWebViews) return
-        val now = System.currentTimeMillis()
-        if (now - engineDiagAtMs < ENGINE_DIAG_INTERVAL_MS) return
-        engineDiagAtMs = now
-        // Fire-and-forget kick + independent read: the page-side probe is
-        // self-guarding (probing flag + 30s-fresh terminal results), and
-        // evaluateJavascript callbacks can be lost across bg reloads, so
-        // nothing here may depend on a callback chain completing.
-        mainHandler.post {
-            if (webView in retiredWebViews || bgWebView !== webView) return@post
-            runCatching {
-                webView.evaluateJavascript(ENGINE_DIAG_KICK, null)
-                webView.evaluateJavascript("(window.__lwmadeDiag || '')") { value ->
-                    val decoded = runCatching {
-                        JSONObject("{\"v\":" + (value ?: "null") + "}").optString("v", "")
-                    }.getOrDefault("")
-                    if (decoded.isNotEmpty()) {
-                        // Keep the furthest progress ever observed: bg
-                        // reloads wipe the page-side marker back to
-                        // stage0, but host-side we remember how far a
-                        // probe got (and longer script= lines are more
-                        // complete).
-                        val cur = engineDiag
-                        val better = diagRank(decoded) > diagRank(cur) ||
-                            (decoded.startsWith("script=") && cur.startsWith("script=") &&
-                                decoded.length > cur.length)
-                        if (better) {
-                            engineDiag = decoded.take(700)
-                            Log.d(LOG_TAG, "engDiag=" + engineDiag)
-                        }
-                    }
                 }
             }
         }
@@ -1839,119 +1771,7 @@ class ExtensionRuntime(
         private const val DECISION_TIMEOUT_MS = 500L
         private const val SUSPEND_WINDOW_MS = 20_000L
         private const val READY_PROBE_INTERVAL_MS = 500L
-        private const val ENGINE_DIAG_INTERVAL_MS = 2_500L
 
-        // Kicks an async engine probe in the bg page; the result lands on
-        // window.__lwmadeDiag and is read back by refreshEngineDiag().
-        private val ENGINE_DIAG_KICK = """
-            (function(){
-              if ( window.__lwmadeProbing ) { return 'probing'; }
-              var prev = window.__lwmadeDiag || '';
-              var fresh = (prev.indexOf('script=') === 0 || prev.indexOf('err=') === 0) &&
-                (Date.now() - (window.__lwmadeDiagAt || 0) < 30000);
-              if ( fresh ) { return 'fresh'; }
-              window.__lwmadeProbing = true;
-              var stamp = function(s) {
-                window.__lwmadeDiag = s;
-                window.__lwmadeDiagAt = Date.now();
-                try {
-                  if ( window.browser && browser.storage && browser.storage.local ) {
-                    var r = browser.storage.local.set({ __lwmadeDiag: s }, function() {});
-                    if ( r && r.catch ) { r.catch(function() {}); }
-                  }
-                } catch (e) {}
-              };
-              stamp('stage0 origin='+location.origin+' href='+location.href);
-              var run=function(){
-                return import(location.origin + '/js/static-net-filtering.js').then(function(m){
-                  var snfe=m.default;
-                  var res=''; try { res = performance.getEntriesByType('resource').map(function(e){return e.name;}).filter(function(n){return n.indexOf('static-net')!== -1;}).join(',').slice(0,90); } catch(e) {}
-                  stamp('stage1 buckets='+(snfe.bitsToBucket?snfe.bitsToBucket.size:'?')+' notReady='+snfe.notReady+' res='+res);
-                  return import(location.origin + '/js/filtering-context.js').then(function(fm){
-                    if ( !(snfe.bitsToBucket && snfe.bitsToBucket.size > 0) ) {
-                      // Not frozen yet (or a duplicate empty instance):
-                      // never stamp terminal results from this state.
-                      stamp('stage1 buckets=0 warmup');
-                      return;
-                    }
-                    stamp('stage2 fc-imported');
-                    var FC=fm.FilteringContext;
-                    var U='https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js';
-                    function probe(type,mods){
-                      try{
-                        var f=new FC();
-                        f.setDocOriginFromURL('https://example.com/');
-                        f.setType(type);
-                        f.setURL(U);
-                        var r=(mods===undefined)?snfe.matchRequest(f):snfe.matchRequest(f,mods);
-                        var ld='';
-                        if(r!==0){ try{ ld=snfe.toLogData().raw||''; }catch(e){} }
-                        return r+(ld?':'+ld.slice(0,50):'');
-                      }catch(e){ return 'ERR:'+String(e&&e.message||e).slice(0,40); }
-                    }
-                    var out='script='+probe('script');
-                    stamp(out);
-                    out+=' other='+probe('other'); stamp(out);
-                    out+=' docExact='+probe('main_frame',3); stamp(out);
-                    out+=' noType3='+probe('no_type',3); stamp(out);
-                    out+=' notReady='+snfe.notReady+' buckets='+(snfe.bitsToBucket?snfe.bitsToBucket.size:'?')+' canWASM='+(window.vAPI?String(window.vAPI.canWASM):'?')+' uaChrome='+(/Chrome\//.test(navigator.userAgent)?'1':'0')+' href='+location.href;
-                    stamp(out);
-                    return import(location.origin + '/js/background.js').then(function(bm){
-                      var ub = bm.default;
-                      try {
-                        var tids = Array.from(ub.pageStores.keys());
-                        var tid = 4;
-                        for ( var ti = 0; ti < tids.length; ti++ ) {
-                          if ( tids[ti] > 0 ) { tid = tids[ti]; break; }
-                        }
-                        out += ' tids=' + tids.join(',').slice(0,30);
-                        stamp(out);
-                        var tc = ub.tabContextManager.mustLookup(tid);
-                        out += ' adv=' + ub.userSettings.advancedUserEnabled;
-                        out += ' urlSw=' + ub.getNetFilteringSwitch('https://example.com/');
-                        out += ' tabSw=' + tc.getNetFilteringSwitch();
-                        out += ' nwl=' + ub.netWhitelist.size;
-                        stamp(out);
-                        var ps = ub.pageStores.get(tid);
-                        out += ' ps=' + (ps ? 'y' : 'n');
-                        if ( ps ) {
-                          out += ' psSw=' + ps.getNetFilteringSwitch();
-                          var f2 = new FC();
-                          f2.tabId = tid;
-                          f2.frameId = 0;
-                          f2.setDocOriginFromURL('https://example.com/');
-                          f2.setType('script');
-                          f2.setURL(U + '?probe=1');
-                          out += ' fr=' + ps.filterRequest(f2);
-                          out += ' frFilter=' + String(f2.filter && f2.filter.raw || '').slice(0,40);
-                        }
-                        stamp(out);
-                      } catch(e) {
-                        out += ' bgErr=' + String(e && e.message || e).slice(0,60);
-                        stamp(out);
-                      }
-                      return import(location.origin + '/js/filtering-engines.js').then(function(em){
-                        try {
-                          out += ' fwZ=' + em.sessionFirewall.evaluateCellZY('example.com', 'pagead2.googlesyndication.com', 'script');
-                          out += ' ufZ=' + em.sessionURLFiltering.evaluateZ('example.com', U, 'script');
-                        } catch(e) { out += ' engErr=' + String(e && e.message || e).slice(0,60); }
-                        stamp(out);
-                      });
-                    });
-                  });
-                });
-              };
-              run().then(
-                function(){ window.__lwmadeProbing = false; },
-                function(e) {
-                  window.__lwmadeDiag = 'err=' + String(e && e.message || e).slice(0, 240);
-                  window.__lwmadeDiagAt = Date.now();
-                  window.__lwmadeProbing = false;
-                }
-              );
-              return 'kicked';
-            })()
-        """.trimIndent()
 
         private val CONTENT_ORIGIN_RULES = setOf("http://*/*", "https://*/*")
 

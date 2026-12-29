@@ -458,13 +458,6 @@ window.__lwmadeWebRequest = function (detailsJson) {
         if (!filtersMatch(list[i].filters, details)) { continue; }
         var result;
         try { result = list[i].fn(details); } catch (e) { console.error(e); result = undefined; }
-        if (details.tabId > 0) {
-            if (typeof window.__lwmadeVobjCount !== 'number') { window.__lwmadeVobjCount = 0; }
-            if (window.__lwmadeVobjCount < 10) {
-                window.__lwmadeVobjCount++;
-                try { console.warn('[lwmade-vobj] url=' + details.url + ' res=' + JSON.stringify(result)); } catch (e2) {}
-            }
-        }
         // uBO blocks many ad scripts via $redirect rules (e.g.
         // googlesyndication -> web_accessible_resources/noopjs): traffic
         // then returns { redirectUrl } instead of { cancel: true }. The
@@ -480,54 +473,6 @@ window.__lwmadeWebRequest = function (detailsJson) {
     if (window.__lwmadeVerdictLogCount < 8 || cancel) {
         window.__lwmadeVerdictLogCount++;
         console.warn('[lwmade] verdict tabId=' + details.tabId + ' type=' + details.type + ' listeners=' + list.length + ' results=' + results.join(',') + ' cancel=' + cancel + ' docHost=' + __lwmadeHostOf(details.documentUrl || '') + ' initHost=' + __lwmadeHostOf(details.initiator || ''));
-    }
-    // One-shot full-path diagnostic (tab-scoped verdicts only): dump the
-    // page-store/cache/tab-context state and replay the exact traffic
-    // objects. Logs land in logcat; removed once the root cause is known.
-    if (!window.__lwmadeDiagDone && details.tabId > 0) {
-        window.__lwmadeDiagDone = true;
-        var dom = details;
-        Promise.all([
-            import(location.origin + '/js/background.js'),
-            import(location.origin + '/js/static-net-filtering.js')
-        ]).then(function (mods) {
-            var ub = mods[0].default;
-            var snfe = mods[1].default;
-            var ps = ub.pageStores.get(dom.tabId);
-            var tc = ub.tabContextManager.mustLookup(dom.tabId);
-            var f = ub.filteringContext.fromWebrequestDetails(dom);
-            var mrT = snfe.matchRequest(f);
-            var fp = new (Object.getPrototypeOf(f).constructor)();
-            fp.setDocOriginFromURL('https://example.com/');
-            fp.setType('script');
-            fp.setURL(dom.url);
-            var mrP = snfe.matchRequest(fp);
-            f.hostname = undefined; f.domain = undefined;
-            f.docHostname = undefined; f.docDomain = undefined;
-            var mrT2 = snfe.matchRequest(f);
-            var fr = ps ? ps.filterRequest(f) : -99;
-            var res = '';
-            try {
-                res = performance.getEntriesByType('resource')
-                    .map(function (e) { return e.name; })
-                    .filter(function (n) { return n.indexOf('static-net') !== -1; })
-                    .join(',').slice(0, 120);
-            } catch (e) {}
-            console.warn('[lwmade-diag] ps=' + (ps ? 'y' : 'n') +
-                ' notReady=' + snfe.notReady +
-                ' buckets=' + (snfe.bitsToBucket ? snfe.bitsToBucket.size : '?') +
-                ' rawURL=' + tc.rawURL + ' tabSw=' + tc.getNetFilteringSwitch() +
-                ' fT[url=' + f.url + ' hn=' + f.getHostname() + ' dom=' + f.getDomain() +
-                ' docO=' + f.docOrigin + ' docHN=' + f.docHostname + ' docDom=' + f.getDocDomain() +
-                ' method=' + f.method + ' frameId=' + f.frameId + ' docId=' + f.docId +
-                ' alias=' + f.aliasURL + ' tabHN=' + f.tabHostname + ']' +
-                ' mrT=' + mrT + ' mrP=' + mrP + ' mrT2=' + mrT2 + ' fr=' + fr +
-                ' redir=' + f.redirectURL +
-                ' frFilter=' + String(f.filter && f.filter.raw || '') +
-                ' res=' + res);
-        }).catch(function (e) {
-            console.warn('[lwmade-diag] err=' + String(e && e.message || e).slice(0, 200));
-        });
     }
     return JSON.stringify({ ready: true, cancel: cancel });
 };
