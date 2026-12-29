@@ -1558,18 +1558,24 @@ class ExtensionRuntime(
         val key = java.security.MessageDigest.getInstance("SHA-256")
             .digest(css.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
+        // Both values are JSON-quoted, so they are safe JavaScript string literals.
+        val selectorJs = JSONObject.quote("style[data-lwmade-css=\"$key\"]")
+        val keyJs = JSONObject.quote(key)
+        // Each script returns 'ok' so the reply reflects whether the stylesheet was
+        // actually applied or removed, not just that the request was queued.
         val script = if (remove) {
-            "(function(){var els=document.querySelectorAll('style[data-lwmade-css=\"" + key + "\"]');" +
-                "for(var i=0;i<els.length;i++){els[i].remove();}})();"
+            "(function(){var els=document.querySelectorAll($selectorJs);" +
+                "for(var i=0;i<els.length;i++){els[i].remove();}return 'ok';})();"
         } else {
-            "(function(){var old=document.querySelectorAll('style[data-lwmade-css=\"" + key + "\"]');" +
+            "(function(){var old=document.querySelectorAll($selectorJs);" +
                 "for(var i=0;i<old.length;i++){old[i].remove();}" +
-                "var s=document.createElement('style');s.setAttribute('data-lwmade-css','" + key + "');" +
-                "s.textContent=" + JSONObject.quote(css) + ";" +
-                "(document.head||document.documentElement).appendChild(s);})();"
+                "var s=document.createElement('style');s.setAttribute('data-lwmade-css',$keyJs);" +
+                "s.textContent=${JSONObject.quote(css)};" +
+                "(document.head||document.documentElement).appendChild(s);return 'ok';})();"
         }
-        evalOnWebView(tabWebView, script)
-        reply(null, null)
+        evalOnWebView(tabWebView, script) { value ->
+            if (value == "\"ok\"") reply(null, null) else reply(null, "stylesheet was not applied")
+        }
     }
 
     private fun evalOnWebView(webView: WebView, script: String, callback: (String?) -> Unit) {
