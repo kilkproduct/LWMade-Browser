@@ -15,13 +15,18 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.lwmade.browser.extensions.UboReadinessPolicy.RuntimeState
 import com.lwmade.browser.privacy.ResourceType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancelChildren
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -90,6 +95,37 @@ class ExtensionRuntime(
     private val bgRestartCount = AtomicInteger(0)
     @Volatile private var startedAtMs = 0L
     @Volatile private var bgReady = false
+
+    /**
+     * Observable lifecycle state. `READY` means uBO's own background engine
+     * has finished compiling its filter lists and its `webRequest` listener
+     * is answering — not merely that the WebView loaded a page.
+     */
+
+    /**
+     * Consumer/diagnostic view of the bundled runtime. `blockedRequests`
+     * counts requests uBO actually cancelled (never the Rust engine's
+     * verdicts); `timeoutCount` counts decisions that failed open because
+     * the background page did not answer in time. Both are session-scoped.
+     */
+    data class RuntimeStatus(
+        val state: RuntimeState = RuntimeState.DISABLED,
+        val blockedRequests: Long = 0,
+        val timeoutCount: Long = 0,
+        val filterListCount: Int = 0,
+        val ruleCount: Int = 0,
+        val lastError: String? = null,
+    )
+
+    private val _status = MutableStateFlow(RuntimeStatus())
+    val status: StateFlow<RuntimeStatus> = _status.asStateFlow()
+
+    private val blockedTotal = AtomicLong(0)
+    private val timeoutTotal = AtomicLong(0)
+    @Volatile private var filterListCountCache = 0
+    @Volatile private var ruleCountCache = 0
+    private var readinessJob: Job? = null
+
 
     /** Bumped on every background page (re)load; tab events replay once per generation. */
     private val bgGeneration = AtomicInteger(0)
@@ -193,21 +229,50 @@ class ExtensionRuntime(
         },
     )
     private val requestSeq = AtomicLong(0)
-    private val lastReadyProbeMs = AtomicLong(0)
 
     val isRunning: Boolean get() = running.get()
 
     /**
-     * True once uBO's background page has registered its request listener.
-     * Polling this also drives the throttled readiness probe (see
-     * [maybeProbeBackgroundReady]), so readiness can latch without the
-     * blocking path having run first.
+     * True once uBO's background page has registered its request listener
+     * and its filter engine is frozen. Readiness is driven by an
+     * independent probe loop started with the background page
+     * ([startReadinessLoop]); it never depends on [shouldBlock] being
+     * called, so the original deadlock (readiness gated behind the
+     * blocking path that itself waited for readiness) cannot recur.
      */
-    val isReady: Boolean
-        get() {
-            maybeProbeBackgroundReady()
-            return bgReady
-        }
+    val isReady: Boolean get() = bgReady
+
+    /**
+     * Recomputes and publishes [status]. Safe from any thread and free of
+     * I/O: list/rule counts are cached at boot ([refreshStoreCounts]) so this
+     * can run on the binder thread from [shouldBlock].
+     */
+    private fun publishStatus() {
+        val state = UboReadinessPolicy.stateFor(
+            running = running.get(),
+            enabled = installed?.enabled != false,
+            ready = bgReady,
+            elapsedSinceStartMs = System.currentTimeMillis() - startedAtMs,
+        )
+        _status.value = RuntimeStatus(
+            state = state,
+            blockedRequests = blockedTotal.get(),
+            timeoutCount = timeoutTotal.get(),
+            filterListCount = filterListCountCache,
+            ruleCount = ruleCountCache,
+            lastError = lastBootError,
+        )
+    }
+
+    /** Reads list/rule counts from uBO's storage. Called once per boot, off the request path. */
+    private fun refreshStoreCounts() {
+        val snap = runCatching { jsonStorage?.snapshot() }.getOrNull() ?: return
+        val avail = snap.optJSONObject("availableFilterLists")
+        filterListCountCache = avail?.length() ?: 0
+        ruleCountCache = avail?.keys()?.asSequence()?.sumOf { key ->
+            avail.optJSONObject(key)?.optInt("entryCount", 0) ?: 0
+        } ?: 0
+    }
 
     /** Compact boot-state summary for tests/diagnostics (no user data). */
     val debugStatus: String
@@ -225,8 +290,10 @@ class ExtensionRuntime(
                 val selfieLen = snap.opt("selfie")?.toString()?.length ?: -1
                 "storeN=${snap.length()} lists=$counts selfieLen=$selfieLen"
             }.getOrDefault("storeInfo=unavailable")
-            return "running=${running.get()} ready=$bgReady extDir=${extDir != null} " +
-                "storageListener=$storageListenerActive startedAtMs=$startedAtMs " +
+            return "state=${_status.value.state} running=${running.get()} ready=$bgReady " +
+                "extDir=${extDir != null} storageListener=$storageListenerActive " +
+                "startedAtMs=$startedAtMs blocked=${blockedTotal.get()} " +
+                "timeouts=${timeoutTotal.get()} " +
                 "lastError=${lastBootError ?: "none"} $storeInfo"
         }
 
@@ -250,8 +317,12 @@ class ExtensionRuntime(
             val dir = manager.extensionDir(BundledExtension.ID)
             installed = ext
             extDir = dir
+            blockedTotal.set(0)
+            timeoutTotal.set(0)
+            publishStatus()
             jsonStorage = ExtensionJsonStorage(dir)
             seedBootHiddenSettings(jsonStorage!!)
+            refreshStoreCounts()
             manifestJson = runCatching { JSONObject(File(dir, "manifest.json").readText()) }.getOrNull()
             messagesJson = runCatching {
                 JSONObject(File(dir, "_locales/en/messages.json").readText())
@@ -305,6 +376,8 @@ class ExtensionRuntime(
     fun shutdown() {
         mainHandler.post { stopBackground() }
         scope.coroutineContext.cancelChildren()
+        readinessJob?.cancel()
+        publishStatus()
     }
 
     private fun startBackground() {
@@ -317,6 +390,9 @@ class ExtensionRuntime(
         storageListenerActive = false
         lastBootError = null
         verdictCache.clear()
+        blockedTotal.set(0)
+        timeoutTotal.set(0)
+        publishStatus()
 
         val webView = WebView(appContext)
         webView.settings.apply {
@@ -344,12 +420,46 @@ class ExtensionRuntime(
         registerDocStartForPreparedTabs()
         bgWebView = webView
         webView.loadUrl("$ORIGIN/background.html")
+        startReadinessLoop()
+    }
+
+    /**
+     * Independent readiness probe. Runs from the moment the background
+     * page is created — before any page request can be blocked — and
+     * polls the page's `__lwmadeReady` flag until uBO has registered its
+     * `webRequest` listener and frozen its filter engine. This is the
+     * structural fix for the original deadlock: readiness used to be
+     * latched only inside the `shouldBlock` execution path, while the
+     * host waited for readiness before invoking that path.
+     *
+     * The loop is bounded ([UboReadinessPolicy.READY_TIMEOUT_MS]); on timeout the runtime is
+     * reported [RuntimeState.DEGRADED] with an error instead of silently
+     * claiming protection. Exactly one loop runs at a time.
+     */
+    private fun startReadinessLoop() {
+        readinessJob?.cancel()
+        readinessJob = scope.launch {
+            while (isActive && running.get() && !bgReady) {
+                if (System.currentTimeMillis() - startedAtMs > UboReadinessPolicy.READY_TIMEOUT_MS) {
+                    lastBootError = "uBO did not become ready within ${UboReadinessPolicy.READY_TIMEOUT_MS / 1000}s"
+                    publishStatus()
+                    return@launch
+                }
+                probeBackgroundReady()
+                if (bgReady) {
+                    publishStatus()
+                    return@launch
+                }
+                delay(READY_PROBE_INTERVAL_MS)
+            }
+        }
     }
 
     private fun stopBackground() {
         if (!running.get()) return
         running.set(false)
         bgReady = false
+        readinessJob?.cancel()
         verdictCache.clear()
         alarmJobs.values.forEach { it.cancel() }
         alarmJobs.clear()
@@ -375,6 +485,7 @@ class ExtensionRuntime(
                 webView.destroy()
             }
         }
+        publishStatus()
     }
 
     // =========================================================================
@@ -642,12 +753,12 @@ class ExtensionRuntime(
             // Mirror uBO's own suspend behavior until its listener registers:
             // hold subresources, let the main frame through. Fail open after
             // the startup window so a dead background page can't brick browsing.
-            // Drive the readiness probe too: without it, bgReady could never
-            // latch from this path (evaluation below requires bgReady), and
-            // uBO verdicts would never be consulted during browsing.
-            maybeProbeBackgroundReady()
-            val withinWindow = System.currentTimeMillis() - startedAtMs < SUSPEND_WINDOW_MS
-            return withinWindow && !isMainFrame
+            // Readiness itself is driven by the independent probe loop
+            // (startReadinessLoop), never by this path.
+            return UboReadinessPolicy.verdictWhileNotReady(
+                isMainFrame = isMainFrame,
+                elapsedSinceStartMs = System.currentTimeMillis() - startedAtMs,
+            )
         }
 
         val tabId = tabKey?.let { key -> synchronized(tabsLock) { tabsByKey[key]?.intId } } ?: -1
@@ -693,8 +804,19 @@ class ExtensionRuntime(
             Thread.currentThread().interrupt()
             false
         }
+        if (!completed) {
+            // The background page did not answer in time: this request
+            // fails open (allowed) and is counted as a timeout, never as
+            // a successful protection decision.
+            timeoutTotal.incrementAndGet()
+            publishStatus()
+        }
         val verdict = if (completed) resultCancel == true else false
-        if (verdict) verdictCache[cacheKey] = true
+        if (verdict) {
+            verdictCache[cacheKey] = true
+            blockedTotal.incrementAndGet()
+            publishStatus()
+        }
         Log.d(
             LOG_TAG,
             "verdict eval completed=$completed cancel=$resultCancel tabId=$tabId type=$typeName bgReady=$bgReady",
@@ -764,23 +886,19 @@ class ExtensionRuntime(
      * Establishes background readiness independently of [shouldBlock].
      *
      * `bgReady` is latched by [parseWebRequestResult] from a
-     * `__lwmadeWebRequest` evaluation, but the blocking path only
-     * evaluates while already ready — without this probe the flag could
-     * never flip: the page would be fully booted yet verdicts would
-     * never be consulted. Throttled to [READY_PROBE_INTERVAL_MS]; the
-     * probe's own cancel verdict is ignored, only readiness latches.
-     * Safe from any thread (including the binder thread): the actual
-     * evaluation is posted to the main thread, like every other
-     * host-to-page call.
+     * `__lwmadeWebRequest` evaluation. This probe is driven by the
+     * readiness loop started in [startBackground] (every
+     * [READY_PROBE_INTERVAL_MS] until ready or [UboReadinessPolicy.READY_TIMEOUT_MS]
+     * elapses), so readiness never depends on the blocking path having
+     * run first. The probe's own cancel verdict is ignored; only
+     * readiness latches. Safe from any thread: the evaluation is posted
+     * to the main thread, like every other host-to-page call.
      */
-    private fun maybeProbeBackgroundReady() {
+    private fun probeBackgroundReady() {
         if (bgReady || !running.get()) return
         val webView = bgWebView ?: return
         if (webView in retiredWebViews) return
         val now = System.currentTimeMillis()
-        val last = lastReadyProbeMs.get()
-        if (now - last < READY_PROBE_INTERVAL_MS) return
-        if (!lastReadyProbeMs.compareAndSet(last, now)) return
         val details = JSONObject()
             .put("requestId", "probe")
             .put("url", "https://lwmade.probe/")
@@ -1769,8 +1887,8 @@ class ExtensionRuntime(
         // 500ms bounds the per-request stall while letting real verdicts
         // land; timeout still fails open.
         private const val DECISION_TIMEOUT_MS = 500L
-        private const val SUSPEND_WINDOW_MS = 20_000L
         private const val READY_PROBE_INTERVAL_MS = 500L
+
 
 
         private val CONTENT_ORIGIN_RULES = setOf("http://*/*", "https://*/*")
