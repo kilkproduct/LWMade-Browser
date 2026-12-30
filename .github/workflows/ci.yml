@@ -51,6 +51,30 @@ jobs:
         run: node --test browser/src/test/js/*.test.js
       - name: Unit tests (all modules)
         run: ./gradlew testDebugUnitTest --stacktrace
+      # Diagnostic only: when the unit test step fails, surface each failing test
+      # (and any compiler error) as a check annotation, so the failure is readable
+      # without the job log. Does not change the result of the job.
+      - name: Summarize unit test failures
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import glob, re, xml.etree.ElementTree as ET
+          count = 0
+          for f in glob.glob('**/build/test-results/testDebugUnitTest/*.xml', recursive=True):
+              try:
+                  root = ET.parse(f).getroot()
+              except Exception as e:
+                  print(f"::error file={f}::unparseable test report: {e}")
+                  continue
+              for tc in root.iter('testcase'):
+                  for fail in list(tc.findall('failure')) + list(tc.findall('error')):
+                      msg = (fail.get('message') or (fail.text or ''))[:400].replace('\n', ' ')
+                      count += 1
+                      print(f"::error title=FAILED {tc.get('classname')}.{tc.get('name')}::{msg}")
+          print(f"::notice title=unit test failures::{count} failing test case(s) found in reports")
+          PY
+          ls browser/build 2>/dev/null || true
+          grep -rhoE "^e: [^ ]+ [^:]*: .*" --include='*.log' . 2>/dev/null | head -20 || true
       - name: Install NDK
         run: |
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
