@@ -97,7 +97,7 @@ class WebpSanitizerTest {
 
     @Test
     fun invalidChunkTypeIsRefused() {
-        val bad = riff(chunk("EX1F", byteArrayOf(1, 2)))
+        val bad = riff(chunk("EX-F", byteArrayOf(1, 2)))
         assertNull(UploadSanitizer.sanitize(bad))
     }
 }

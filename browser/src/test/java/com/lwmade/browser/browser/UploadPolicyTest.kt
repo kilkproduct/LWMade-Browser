@@ -8,13 +8,13 @@ class UploadPolicyTest {
 
     @Test
     fun noRestrictionOffersEverySanitizableType() {
-        assertEquals(listOf("image/jpeg", "image/png"), UploadPolicy.offeredTypes(emptyList()))
+        assertEquals(listOf("image/jpeg", "image/png", "image/webp"), UploadPolicy.offeredTypes(emptyList()))
     }
 
     @Test
     fun imageWildcardsAndAnyTypeOfferBoth() {
-        assertEquals(listOf("image/jpeg", "image/png"), UploadPolicy.offeredTypes(listOf("image/*")))
-        assertEquals(listOf("image/jpeg", "image/png"), UploadPolicy.offeredTypes(listOf("*/*")))
+        assertEquals(listOf("image/jpeg", "image/png", "image/webp"), UploadPolicy.offeredTypes(listOf("image/*")))
+        assertEquals(listOf("image/jpeg", "image/png", "image/webp"), UploadPolicy.offeredTypes(listOf("*/*")))
     }
 
     @Test
