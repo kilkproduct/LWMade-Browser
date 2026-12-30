@@ -110,8 +110,9 @@ class UploadSanitizerTest {
     @Test
     fun formatIsDetectedFromBytesNotFromClaims() {
         assertEquals(UploadSanitizer.Format.PNG, UploadSanitizer.detect(pngSig + iend))
-        // A WebP header and a PDF are not handled by this sanitizer.
+        // A WebP header that declares more data than the file holds is refused (see WebpSanitizerTest).
         assertNull(UploadSanitizer.sanitize("RIFF\u0000\u0000\u0000\u0000WEBPVP8 ".toByteArray(Charsets.ISO_8859_1)))
+        // A PDF is not handled by this sanitizer.
         assertNull(UploadSanitizer.sanitize("%PDF-1.7\n".toByteArray(Charsets.ISO_8859_1)))
         assertNull(UploadSanitizer.sanitize(ByteArray(0)))
     }

@@ -15,8 +15,11 @@ import java.io.ByteArrayOutputStream
  *    segments. Trailing bytes after the end-of-image marker are removed.
  *  - PNG: removes tEXt, zTXt, iTXt, eXIf and tIME chunks. Keeps all other chunks
  *    unchanged (CRCs stay valid). Bytes after IEND are removed.
+ *  - WebP: removes EXIF and XMP chunks, clears the matching bits in the VP8X
+ *    flags, and rewrites the RIFF size. Keeps the ICC profile and image chunks.
+ *    Bytes after the declared RIFF end are removed.
  *
- * Anything else (WebP, PDF, Office files, audio, video) is NOT handled here and
+ * Anything else (PDF, Office files, audio, video) is NOT handled here and
  * must not be uploaded through this path. A malformed or truncated file returns
  * null so the caller can refuse it instead of uploading it unchanged.
  */
@@ -32,6 +35,7 @@ object UploadSanitizer {
     enum class Format(val mimeType: String, val extension: String) {
         JPEG("image/jpeg", "jpg"),
         PNG("image/png", "png"),
+        WEBP("image/webp", "webp"),
     }
 
     private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
@@ -40,12 +44,14 @@ object UploadSanitizer {
     fun detect(input: ByteArray): Format? = when {
         input.size >= 3 && input[0] == 0xFF.toByte() && input[1] == 0xD8.toByte() && input[2] == 0xFF.toByte() -> Format.JPEG
         input.size >= 8 && input.copyOfRange(0, 8).contentEquals(PNG_SIGNATURE) -> Format.PNG
+        input.size >= 12 && isAscii(input, 0, "RIFF") && isAscii(input, 8, "WEBP") -> Format.WEBP
         else -> null
     }
 
     fun sanitize(input: ByteArray): Sanitized? = when (detect(input)) {
         Format.JPEG -> sanitizeJpeg(input)
         Format.PNG -> sanitizePng(input)
+        Format.WEBP -> sanitizeWebp(input)
         null -> null
     }
 
@@ -115,6 +121,78 @@ object UploadSanitizer {
                 i = p
             }
         }
+    }
+
+    private fun isAscii(b: ByteArray, at: Int, text: String): Boolean =
+        text.indices.all { b[at + it] == text[it].code.toByte() }
+
+    // ---- WebP --------------------------------------------------------------
+
+    private const val VP8X_EXIF_FLAG = 0x08
+    private const val VP8X_XMP_FLAG = 0x04
+
+    private fun u32le(b: ByteArray, i: Int): Long =
+        (u8(b, i).toLong() or (u8(b, i + 1).toLong() shl 8) or
+            (u8(b, i + 2).toLong() shl 16) or (u8(b, i + 3).toLong() shl 24))
+
+    private fun le32(v: Long): ByteArray = byteArrayOf(
+        (v and 0xFF).toByte(), ((v shr 8) and 0xFF).toByte(),
+        ((v shr 16) and 0xFF).toByte(), ((v shr 24) and 0xFF).toByte(),
+    )
+
+    private fun sanitizeWebp(input: ByteArray): Sanitized? {
+        val n = input.size
+        if (n < 12 || !isAscii(input, 0, "RIFF") || !isAscii(input, 8, "WEBP")) return null
+        val riffEnd = u32le(input, 4) + 8
+        if (riffEnd > n || riffEnd < 12) return null // declared size runs past the file
+        val end = riffEnd.toInt()
+
+        // Pass 1: walk the chunks and validate their sizes.
+        data class Chunk(val type: String, val start: Int, val end: Int)
+        val chunks = mutableListOf<Chunk>()
+        var p = 12
+        while (p < end) {
+            if (p + 8 > end) return null
+            val type = String(input, p, 4, Charsets.US_ASCII)
+            if (type.any { !(it.isLetter() || it == ' ') }) return null
+            val size = u32le(input, p + 4)
+            val dataEnd = p.toLong() + 8 + size
+            if (dataEnd > end) return null
+            // RIFF pads odd-sized chunks to an even length; the pad may be absent at the very end.
+            val chunkEnd = minOf(end.toLong(), dataEnd + (size and 1L)).toInt()
+            chunks.add(Chunk(type, p, chunkEnd))
+            p = chunkEnd
+        }
+        if (p != end) return null
+
+        // Pass 2: write every kept chunk byte for byte, except the VP8X flags are updated.
+        val hasExif = chunks.any { it.type == "EXIF" }
+        val hasXmp = chunks.any { it.type == "XMP " }
+        val removed = LinkedHashSet<String>()
+        if (hasExif) removed.add("Exif metadata (EXIF)")
+        if (hasXmp) removed.add("XMP metadata (XMP)")
+        val body = ByteArrayOutputStream(n)
+        for (c in chunks) {
+            when (c.type) {
+                "EXIF", "XMP " -> Unit
+                "VP8X" -> {
+                    var flags = 0
+                    if (hasExif) flags = flags or VP8X_EXIF_FLAG
+                    if (hasXmp) flags = flags or VP8X_XMP_FLAG
+                    val copy = input.copyOfRange(c.start, c.end)
+                    if (copy.size >= 9) copy[8] = (u8(copy, 8) and flags.inv()).toByte()
+                    body.write(copy)
+                }
+                else -> body.write(input, c.start, c.end - c.start)
+            }
+        }
+        val payload = body.toByteArray()
+        val out = ByteArrayOutputStream(12 + payload.size)
+        out.write("RIFF".toByteArray(Charsets.US_ASCII))
+        out.write(le32(4L + payload.size))
+        out.write("WEBP".toByteArray(Charsets.US_ASCII))
+        out.write(payload)
+        return Sanitized(out.toByteArray(), Format.WEBP, removed.toList())
     }
 
     // ---- PNG ---------------------------------------------------------------

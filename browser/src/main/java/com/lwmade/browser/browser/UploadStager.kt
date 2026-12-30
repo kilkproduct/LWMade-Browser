@@ -32,7 +32,7 @@ class UploadStager(private val context: Context) {
             return Outcome.Refused("The file is larger than ${MAX_BYTES / (1024 * 1024)} MB.")
         }
         val result = UploadSanitizer.sanitize(bytes)
-            ?: return Outcome.Refused("This file is not a valid JPEG or PNG image.")
+            ?: return Outcome.Refused("This file is not a valid JPEG, PNG or WebP image.")
         return runCatching {
             dir.mkdirs()
             val file = File(dir, UUID.randomUUID().toString() + "." + result.format.extension)

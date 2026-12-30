@@ -11,9 +11,10 @@ object UploadPolicy {
 
     const val JPEG = "image/jpeg"
     const val PNG = "image/png"
+    const val WEBP = "image/webp"
 
     /** Every type this path can sanitize. */
-    val SUPPORTED: List<String> = listOf(JPEG, PNG)
+    val SUPPORTED: List<String> = listOf(JPEG, PNG, WEBP)
 
     /**
      * Returns the MIME types to offer for [accept] (the page's `accept` attribute, already
@@ -29,6 +30,7 @@ object UploadPolicy {
                 "*/*", "image/*" -> out.addAll(SUPPORTED)
                 JPEG, "image/jpg", ".jpg", ".jpeg" -> out.add(JPEG)
                 PNG, ".png" -> out.add(PNG)
+                WEBP, ".webp" -> out.add(WEBP)
                 else -> Unit // not sanitizable: ignored
             }
         }

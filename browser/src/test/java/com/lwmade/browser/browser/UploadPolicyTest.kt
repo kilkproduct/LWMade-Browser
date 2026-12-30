@@ -24,6 +24,12 @@ class UploadPolicyTest {
     }
 
     @Test
+    fun webpIsOfferedWhenAskedFor() {
+        assertEquals(listOf("image/webp"), UploadPolicy.offeredTypes(listOf("image/webp")))
+        assertEquals(listOf("image/webp"), UploadPolicy.offeredTypes(listOf(".webp")))
+    }
+
+    @Test
     fun unsanitizableTypesAreIgnoredWhenMixedWithSupportedOnes() {
         assertEquals(listOf("image/png"), UploadPolicy.offeredTypes(listOf("application/pdf", "image/png")))
     }
