@@ -65,7 +65,7 @@ Contradictions with the existing checklist and docs are recorded under **Resolve
 - **APIs:** `WebViewClient.onRenderProcessGone` (API 26).
 - **Acceptance:** an instrumented test forces `chrome://crash` on a tab and asserts the app stays up and the tab reloads.
 - **Current status:** Met in code for crashes (tab WebView, background WebView; `LwmadeWebViewClient.onRenderProcessGone` returns `true`, and `BrowserViewModel.handleRenderProcessGone` destroys and recreates the tab WebView). Instrumented test: **Unverified** for this session. S13 says WebView can crash the browser process if this callback is not overridden.
-- **Gap found this session:** no `WebViewRenderProcessClient` is set anywhere in the source (searched `*.kt`), so an unresponsive renderer (`WebViewRenderProcessClient.onRenderProcessUnresponsive`, API 29, primary reference listed in RESEARCH.md §8) is never detected or handled. Adding this is a new requirement, not a current capability.
+- **Update (commit 41ef418):** `BrowserViewModel.attachRendererWatchdog` sets a `WebViewRenderProcessClient` on each new tab WebView (API 29+). `RendererWatchdog` terminates the renderer after 15 s of continuous unresponsiveness; the existing renderer-gone path then reloads the tab. Unit-tested (`RendererWatchdogTest`). Verified by CI unit tests and debug APK build. **Not verified on a device**: no test forces an unresponsive page.
 
 ### REQ-SEC-06 — Dependency upgrade to a supported WebKit with CI proof
 - **Priority:** P1
@@ -82,7 +82,8 @@ Contradictions with the existing checklist and docs are recorded under **Resolve
 - **Benefit:** deep links and intent URLs cannot load into WebView unchecked (MASWE-0035, S15).
 - **Approach:** allowlist navigation schemes in `shouldOverrideUrlLoading`; route unknown schemes to the system with user confirmation or deny.
 - **Acceptance:** an instrumented test asserts `intent:` and `file:` navigations are not loaded inside a tab.
-- **Current status:** **Partially met** (verified by reading code this session, not by an instrumented test). `LwmadeWebViewClient.handleNavigation` loads only `http`/`https` in tabs; `file`, `content`, `javascript`, `data` and other schemes are cancelled. `tel`, `mailto`, `sms`, `intent`, `market` and `geo` go to `BrowserViewModel` `onExternalScheme`, which calls `startActivity(Intent(ACTION_VIEW, uri))` with no user confirmation. The `intent:` scheme is not parsed with `Intent.parseUri`, so it is passed as a raw URI and is expected to fail with "No app can open this link". No instrumented test covers any of this.
+- **Update (commit 41ef418):** `intent:` is now **blocked** (never parsed or launched), via `ExternalSchemePolicy` (unit-tested, `ExternalSchemePolicyTest`). `tel`, `mailto`, `sms`, `geo` and `market` still launch without a confirmation prompt; the confirmation requirement is still open.
+- **Current status:** **Partially met** (verified by reading code and by CI unit tests; no instrumented test). `LwmadeWebViewClient.handleNavigation` loads only `http`/`https` in tabs; `file`, `content`, `javascript`, `data` and other schemes are cancelled. `tel`, `mailto`, `sms`, `intent`, `market` and `geo` go to `BrowserViewModel` `onExternalScheme`, which calls `startActivity(Intent(ACTION_VIEW, uri))` with no user confirmation. The `intent:` scheme is not parsed with `Intent.parseUri`, so it is passed as a raw URI and is expected to fail with "No app can open this link". No instrumented test covers any of this.
 
 ### REQ-SEC-08 — Passkeys (WebAuthn) in WebView
 - **Priority:** P3
@@ -139,14 +140,15 @@ Contradictions with the existing checklist and docs are recorded under **Resolve
 - **APIs:** `WebStorageCompat`, `DELETE_BROWSING_DATA` (S2).
 - **Dependencies:** REQ-SEC-06.
 - **Acceptance:** after "clear data", a test page's localStorage, cookie, and service worker are gone.
-- **Current status:** **Partially met** (`BrowserViewModel` lines ~742–754 use framework APIs).
+- **Update (commit 41ef418):** `WebStorageCleaner` calls `WebStorageCompat.deleteBrowsingData` (AndroidX WebKit 1.13.0, pin raised from 1.12.1) when `DELETE_BROWSING_DATA` is supported, and falls back to `WebStorage.deleteAllData` otherwise. Compiles in CI. **Not verified on a device:** no test checks that cookies, localStorage and service workers are gone. The completion callback is ignored, so the UI does not wait for deletion to finish.
+- **Current status:** **Partially met** (code path changed; device acceptance test not run).
 
 ### REQ-PRIV-05 — WebView metrics opt-out
 - **Priority:** P0
 - **Benefit:** stops the WebView from uploading diagnostic data when the user consents, which the app does not need.
 - **Approach:** add `<meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />` to `<application>` (S5).
 - **Acceptance:** manifest contains the entry; `aapt dump badging` or manifest merge output shows it.
-- **Current status:** **Not met** (absent from `AndroidManifest.xml`).
+- **Current status:** **Met** in code (commit 41ef418). `AndroidManifest.xml` sets `android.webkit.WebView.MetricsOptOut` to `true`. `ManifestPrivacyAuditTest.webViewMetricsAreOptedOut` checks it in CI. A runtime check that the setting takes effect was not run.
 
 ### REQ-PRIV-06 — Global Privacy Control signal
 - **Priority:** P2
