@@ -43,7 +43,7 @@ WebView calls `onShowFileChooser` for `<input type=file>`. This app answers it w
 
 ## Extensions on WebView
 
-No extension runtime exists (see EXTENSIONS.md): no background execution, no `chrome.webRequest`, no isolated worlds, no browser-action surfaces beyond a stub host interface. The capability layer is honest scaffolding, not emulation.
+A limited extension runtime exists (see EXTENSIONS.md): the bundled uBO background page runs in a confined WebView. It has no `chrome.webRequest`, no isolated worlds, and no browser-action surfaces beyond a stub host interface. The capability layer is honest scaffolding, not emulation.
 
 ## What would change these limits
 

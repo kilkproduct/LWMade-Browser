@@ -65,7 +65,7 @@ The engine interface mirrors Brave `adblock-rust` (`FilterSet`/`Engine::check_ne
 ## WebView integration
 
 - One WebView per tab in `WebViewPool` (lazy creation, destroy-on-close with detach → stopLoading → destroy ordering). Hidden tabs keep their WebViews; the single `AndroidView` container re-parents the active tab's WebView.
-- `WebViewConfigurator` applies the secure baseline to every WebView (details in SECURITY.md). No `addJavascriptInterface` exists anywhere in the codebase.
+- `WebViewConfigurator` applies the secure baseline to every WebView (details in SECURITY.md). Tab WebViews get no `addJavascriptInterface`. The single bridge is attached only to the extension background WebView (`ExtensionRuntime`), confined to its own origin, and guarded by `BridgeExposureAuditTest` (see SECURITY.md).
 - `LwmadeWebViewClient.shouldInterceptRequest` is the blocking path: http/https/ws/wss requests are classified by the Rust engine; blocks return an empty 200 response. Coverage limits are enumerated in [WEBVIEW_LIMITATIONS.md](WEBVIEW_LIMITATIONS.md).
 - `LwmadeWebChromeClient` funnels all permission requests to `PermissionPolicy` (deny-all in milestone 1), reports progress/title, and forwards fullscreen custom views to the UI.
 - Content scripts (extensions) are injected by `ContentScriptInjector` on page-start (document_start) and page-finish (document_end/idle) via `evaluateJavascript`.
