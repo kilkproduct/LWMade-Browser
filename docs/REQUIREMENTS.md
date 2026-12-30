@@ -344,3 +344,21 @@ Chromium or any replacement engine; accounts; cloud sync; telemetry or analytics
 | Metrics off | No manifest entry | Open as REQ-PRIV-05 (P0). |
 | Illustrative privacy numbers in mockup | Mockup text says "Illustrative value only" | Shipping real values only: REQ-UI-05 (P0). |
 | WebView version pinned at 1.12.1 is current | Latest stable 1.18.0 (S1) | Upgrade is REQ-SEC-06 (P1). |
+
+## Status update: implementation commits 41ef418 to e6f6103
+
+Verification levels: **CI** means the Kotlin unit tests, the debug APK build, and the emulator smoke test passed on the commit (GitHub Actions). **Device** means run on a phone or emulator against the requirement's own acceptance test. No device acceptance test has been run for any item below.
+
+| Requirement | New status | Verification | What is still missing |
+| --- | --- | --- | --- |
+| REQ-SEC-05 renderer crash recovery | Met for crashes; unresponsive renderers terminated after 15 s | CI (`RendererWatchdogTest`) | Device test that forces an unresponsive page |
+| REQ-SEC-07 external schemes | `intent:` blocked; `file:`, `content:`, `javascript:`, `data:` blocked; `tel`, `mailto`, `sms`, `geo`, `market` launch without a confirmation prompt | CI (`ExternalSchemePolicyTest`) | Confirmation prompt for hand-off schemes; device test |
+| REQ-PRIV-02 private isolation | Implemented: private tabs bind a WebView profile (`PrivateProfiles`, AndroidX WebKit 1.9+ API). One profile per private session; a new one after the last private tab closes. Pending profile names are deleted at the next cold start. Cookies in private tabs use the profile's cookie manager. Without MULTI_PROFILE the app shows a notice | CI (`PrivateSessionLedgerTest`) | Device test (cookie set in a private tab absent from a normal tab; cleanup after restart). Profile deletion is asynchronous and is not confirmed on disk |
+| REQ-PRIV-04 browsing-data clear | Uses `WebStorageCompat.deleteBrowsingData` when `DELETE_BROWSING_DATA` is supported; falls back otherwise. WebKit pinned to 1.13.0 | CI (compile) | Device test of cookies, localStorage, service workers |
+| REQ-PRIV-05 metrics opt-out | Met: manifest meta-data `android.webkit.WebView.MetricsOptOut=true` | CI (`ManifestPrivacyAuditTest`) | Runtime check that the flag takes effect |
+| REQ-PERM-01 per-site permissions | Partially implemented. `PermissionPolicy` grants only with a stored ALLOW, a known origin, and the Android runtime permission. `SitePermissionStore` exists. `onPermissionRequest` maps WebView resources to capabilities. **No prompt UI and no store writer yet, so every request is still denied.** Camera, microphone and location are not declared in the manifest, so they cannot be granted | CI (`SitePermissionDecisionTest`, `WebPermissionsTest`) | Prompt UI, persistence of choices, and a decision on adding runtime permissions (see below) |
+| REQ-UPL-02 WebP | Implemented: WebP sanitizer removes EXIF and XMP chunks and clears their VP8X flags. PDF, DOCX, MP3 and MP4 remain unsupported and are refused | CI (`WebpSanitizerTest`) | Device test with real camera WebP files |
+
+**Decision needed from the user.** Camera, microphone and location need Android runtime permissions. Declaring them would break `ManifestPrivacyAuditTest`, which forbids them and which the project uses as a privacy check. I have not weakened that test. Adding these permissions is a privacy policy change and needs your approval.
+
+**Not done.** UI redesign against the current screenshots, the uBO post-readiness busy period, PDF/DOCX/MP3/MP4 upload sanitization, the WebKit upgrade beyond 1.13.0, and the device-level acceptance tests listed above.

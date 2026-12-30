@@ -92,3 +92,12 @@ Counts are a snapshot for this document; the requirements file is the source of 
 ## Final status
 
 The research assignment is **not complete**. Five deliverables exist in `docs/`, but a session re-check against the code found claims that the earlier documents overstated (REQ-SEC-07 was marked unverified and is now partly verified; the renderer-unresponsive gap was missing; REQ-PRIV-02 was confirmed not met). The documents still need a full read-back of every requirement entry, and that work is open. Product behaviour was not changed. The largest open risks are private-tab isolation, deny-all permissions, the outdated WebKit pin, the uBO busy period, and the lack of any device-level test in this session.
+
+
+## Verification log (this session)
+
+- Commits on `arena/c4506352-lwmade-browser`: `41ef418` (intent denial, renderer watchdog, web-storage clear, metrics opt-out), `50d2c32` (private profiles, permission decisions), `62364bf`, `b502d35`, `8ae45c7`, `e6f6103` (WebP sanitizer and follow-up fixes), plus the CI diagnostic step.
+- CI on `e6f6103`: Kotlin unit tests and debug APK, Rust tests, Rust Android build, and emulator navigation smoke test all passed.
+- CI on `62364bf` and `b502d35` failed on the Kotlin unit tests. The first failure was a digit check that refused real lossy WebP files (`VP8 `), which is fixed in `b502d35`. The second was out-of-date test expectations. Both are fixed in `e6f6103`.
+- Job logs cannot be downloaded from this sandbox, so failures were diagnosed from check-run annotations. `8ae45c7` added a diagnostic step that publishes failing test names as annotations.
+- No device or emulator acceptance test for the new features has been run. Those items are listed as unverified in docs/REQUIREMENTS.md.
