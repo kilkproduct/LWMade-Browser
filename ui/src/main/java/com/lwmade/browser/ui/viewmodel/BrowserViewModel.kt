@@ -8,7 +8,6 @@ import android.net.Uri
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
-import android.webkit.WebStorage
 import android.webkit.WebView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -25,6 +24,8 @@ import com.lwmade.browser.browser.WebChromeClientCallbacks
 import com.lwmade.browser.browser.WebViewClientCallbacks
 import com.lwmade.browser.browser.WebViewConfigurator
 import com.lwmade.browser.browser.WebViewPool
+import com.lwmade.browser.browser.RendererWatchdog
+import com.lwmade.browser.browser.WebStorageCleaner
 import com.lwmade.browser.extensions.BundledExtension
 import com.lwmade.browser.extensions.ExtensionManager
 import com.lwmade.browser.extensions.ExtensionRuntime
@@ -267,7 +268,10 @@ class BrowserViewModel(
         val newlyCreated = pool.peek(tabId) == null
         val isPrivate = tabs.value.firstOrNull { it.id == tabId }?.isPrivate == true
         val webView = pool.getOrCreate(tabId, isPrivate) { clientsFor(tabId) }
-        if (newlyCreated) deps.extensionRuntime.prepareTabWebView(tabId, webView)
+        if (newlyCreated) {
+            deps.extensionRuntime.prepareTabWebView(tabId, webView)
+            attachRendererWatchdog(tabId, webView)
+        }
         if (tabId !in defaultUserAgents) {
             defaultUserAgents[tabId] = webView.settings.userAgentString
         }
@@ -281,6 +285,38 @@ class BrowserViewModel(
     }
 
     fun consumePendingNavigation(tabId: String): String? = pendingNavigations.remove(tabId)
+
+    /**
+     * Terminates a tab's renderer when the page stays unresponsive for
+     * [RendererWatchdog.DEFAULT_TERMINATE_AFTER_MS]. The renderer-gone path then
+     * reloads the tab. API 29+ only (WebViewRenderProcess.terminate); on older
+     * releases unresponsive pages are left to the user, as before.
+     */
+    @android.annotation.TargetApi(android.os.Build.VERSION_CODES.Q)
+    private fun attachRendererWatchdog(tabId: String, webView: WebView) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) return
+        val watchdog = RendererWatchdog()
+        webView.setWebViewRenderProcessClient(object : android.webkit.WebViewRenderProcessClient() {
+            override fun onRenderProcessUnresponsive(
+                view: WebView,
+                renderer: android.webkit.WebViewRenderProcess?,
+            ) {
+                if (watchdog.onUnresponsive() && renderer != null) {
+                    if (tabId == activeTabId.value) {
+                        showMessage("This page stopped responding and was reloaded")
+                    }
+                    renderer.terminate()
+                }
+            }
+
+            override fun onRenderProcessResponsive(
+                view: WebView,
+                renderer: android.webkit.WebViewRenderProcess?,
+            ) {
+                watchdog.onResponsive()
+            }
+        })
+    }
 
     private fun clientsFor(tabId: String): Pair<LwmadeWebViewClient, LwmadeWebChromeClient> {
         val viewCallbacks = object : WebViewClientCallbacks {
@@ -741,8 +777,8 @@ class BrowserViewModel(
                 // Cookies are process-wide in WebView; flush so the removal is persisted.
                 CookieManager.getInstance().removeAllCookies(null)
                 CookieManager.getInstance().flush()
-                // localStorage and WebSQL (HTML5 storage APIs) are process-wide too.
-                WebStorage.getInstance().deleteAllData()
+                // localStorage, WebSQL, IndexedDB and service workers are process-wide too.
+                WebStorageCleaner.deleteAll { }
                 // The HTTP cache is shared, but clearCache is an instance call. Use a live
                 // WebView when one exists, otherwise a short-lived one, so the cache is
                 // cleared even when no tab is open.

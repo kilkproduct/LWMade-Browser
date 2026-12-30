@@ -137,10 +137,10 @@ class LwmadeWebViewClient(
      */
     private fun handleNavigation(uri: Uri): Boolean {
         if (uri.host == "lwmade.ubo") return true
-        return when (uri.scheme?.lowercase()) {
-            "http", "https" -> false
-            "tel", "mailto", "sms", "intent", "market", "geo" -> callbacks.onExternalScheme(uri)
-            else -> true
+        return when (ExternalSchemePolicy.decide(uri.scheme)) {
+            ExternalSchemePolicy.Decision.LOAD_IN_TAB -> false
+            ExternalSchemePolicy.Decision.HAND_TO_SYSTEM -> callbacks.onExternalScheme(uri)
+            ExternalSchemePolicy.Decision.BLOCK -> true
         }
     }
 
