@@ -89,6 +89,13 @@ class WebpSanitizerTest {
     }
 
     @Test
+    fun lossyVp8ChunkWithDigitsIsKept() {
+        // "VP8 " (lossy bitstream) contains a digit and a space; it must not be refused.
+        val lossy = riff(chunk("VP8 ", byteArrayOf(1, 2, 3, 4, 5, 6)))
+        assertArrayEquals(lossy, UploadSanitizer.sanitize(lossy)!!.bytes)
+    }
+
+    @Test
     fun invalidChunkTypeIsRefused() {
         val bad = riff(chunk("EX1F", byteArrayOf(1, 2)))
         assertNull(UploadSanitizer.sanitize(bad))

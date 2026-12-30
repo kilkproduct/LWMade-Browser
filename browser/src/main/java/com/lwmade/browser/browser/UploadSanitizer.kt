@@ -154,7 +154,8 @@ object UploadSanitizer {
         while (p < end) {
             if (p + 8 > end) return null
             val type = String(input, p, 4, Charsets.US_ASCII)
-            if (type.any { !(it.isLetter() || it == ' ') }) return null
+            // WebP FourCCs contain digits (VP8 , VP8X, VP8L) and spaces (XMP , VP8 ).
+            if (type.any { !(it.isLetterOrDigit() || it == ' ') }) return null
             val size = u32le(input, p + 4)
             val dataEnd = p.toLong() + 8 + size
             if (dataEnd > end) return null
