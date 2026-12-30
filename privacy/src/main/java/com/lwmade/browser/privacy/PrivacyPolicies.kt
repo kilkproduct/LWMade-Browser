@@ -34,7 +34,58 @@ enum class PermissionDecision { GRANT, DENY }
  * later does not touch the WebView plumbing.
  */
 object PermissionPolicy {
-    fun decide(permission: SitePermission, origin: String): PermissionDecision = PermissionDecision.DENY
+
+    /**
+     * Grants only when all three hold: the user stored ALLOW for this origin,
+     * the origin is known, and the Android runtime permission behind the
+     * capability is granted. Without any one of them the answer is DENY, so an
+     * undeclared Android permission can never be granted.
+     */
+    fun decide(
+        permission: SitePermission,
+        origin: String,
+        stored: StoredChoice? = null,
+        runtimeGranted: Boolean = false,
+    ): PermissionDecision =
+        if (stored == StoredChoice.ALLOW && runtimeGranted && origin.isNotBlank()) {
+            PermissionDecision.GRANT
+        } else {
+            PermissionDecision.DENY
+        }
+}
+
+/** The user's saved answer for one origin and permission. */
+enum class StoredChoice { ALLOW, BLOCK }
+
+/**
+ * Per-origin permission memory, stored on device only. Keys are
+ * "origin|PERMISSION". [persist] receives the full map after each change.
+ */
+class SitePermissionStore(
+    initial: Map<String, StoredChoice> = emptyMap(),
+    private val persist: (Map<String, StoredChoice>) -> Unit = {},
+) {
+    private val choices = initial.toMutableMap()
+
+    @Synchronized
+    fun choiceFor(permission: SitePermission, origin: String): StoredChoice? =
+        choices[key(permission, origin)]
+
+    @Synchronized
+    fun set(permission: SitePermission, origin: String, choice: StoredChoice) {
+        choices[key(permission, origin)] = choice
+        persist(choices.toMap())
+    }
+
+    @Synchronized
+    fun clear(permission: SitePermission, origin: String) {
+        if (choices.remove(key(permission, origin)) != null) persist(choices.toMap())
+    }
+
+    @Synchronized
+    fun all(): Map<String, StoredChoice> = choices.toMap()
+
+    private fun key(permission: SitePermission, origin: String) = "$origin|${permission.name}"
 }
 
 /** Support level of a fingerprinting defense on Android System WebView. */

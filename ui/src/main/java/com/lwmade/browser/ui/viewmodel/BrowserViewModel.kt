@@ -24,6 +24,10 @@ import com.lwmade.browser.browser.WebChromeClientCallbacks
 import com.lwmade.browser.browser.WebViewClientCallbacks
 import com.lwmade.browser.browser.WebViewConfigurator
 import com.lwmade.browser.browser.WebViewPool
+import com.lwmade.browser.browser.PrivateProfiles
+import com.lwmade.browser.browser.WebPermissions
+import com.lwmade.browser.privacy.PermissionPolicy
+import com.lwmade.browser.privacy.SitePermissionStore
 import com.lwmade.browser.browser.RendererWatchdog
 import com.lwmade.browser.browser.WebStorageCleaner
 import com.lwmade.browser.extensions.BundledExtension
@@ -130,6 +134,12 @@ class BrowserViewModel(
     // Lifetime blocking totals = persisted base + (session counters - last flushed snapshot).
     // Guarded by statsLock: refreshes arrive from WebView binder threads.
     private val statsLock = Any()
+
+    /**
+     * Per-site permission choices. Kept in memory: no prompt writes to it yet,
+     * so every request is denied (see docs/REQUIREMENTS.md, REQ-PERM-01).
+     */
+    private val sitePermissions = SitePermissionStore()
     private var lifetimeBase = BlockingTotals.ZERO
     private var lastFlushed = BlockingTotals.ZERO
     @Volatile private var lastFlushAtMs = 0L
@@ -268,6 +278,9 @@ class BrowserViewModel(
         val newlyCreated = pool.peek(tabId) == null
         val isPrivate = tabs.value.firstOrNull { it.id == tabId }?.isPrivate == true
         val webView = pool.getOrCreate(tabId, isPrivate) { clientsFor(tabId) }
+        if (newlyCreated && isPrivate && !pool.isIsolated(tabId)) {
+            showMessage("Private tabs share cookies and storage with normal tabs on this WebView version")
+        }
         if (newlyCreated) {
             deps.extensionRuntime.prepareTabWebView(tabId, webView)
             attachRendererWatchdog(tabId, webView)
@@ -457,7 +470,14 @@ class BrowserViewModel(
             },
             isPrivateTab = tabs.value.firstOrNull { it.id == tabId }?.isPrivate == true,
         ) to
-            LwmadeWebChromeClient(chromeCallbacks)
+            LwmadeWebChromeClient(chromeCallbacks) { permission, origin ->
+                PermissionPolicy.decide(
+                    permission,
+                    origin,
+                    stored = sitePermissions.choiceFor(permission, origin),
+                    runtimeGranted = WebPermissions.isRuntimeGranted(deps.appContext, permission),
+                )
+            }
     }
 
     /**
@@ -560,12 +580,15 @@ class BrowserViewModel(
     }
 
     fun closeTab(id: String) {
+        val wasPrivate = tabs.value.firstOrNull { it.id == id }?.isPrivate == true
         pool.peek(id)?.let { deps.extensionRuntime.retireWebView(it) }
         pool.destroy(id)
         defaultUserAgents.remove(id)
         _thumbnails.update { it - id }
         pendingNavigations.remove(id)
         tabManager.closeTab(id)
+        // Last private tab gone: the next private tab starts a fresh profile.
+        if (wasPrivate && tabs.value.none { it.isPrivate }) PrivateProfiles.endSession()
         syncBookmarkState()
     }
 

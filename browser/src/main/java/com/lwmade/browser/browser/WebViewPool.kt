@@ -20,6 +20,10 @@ class WebViewPool(
     private val configProvider: () -> PrivacyConfig,
 ) {
     private val webViews = mutableMapOf<String, WebView>()
+    private val isolatedTabs = mutableSetOf<String>()
+
+    /** True when the tab's WebView is bound to its own private profile. */
+    fun isIsolated(tabId: String): Boolean = tabId in isolatedTabs
 
     /** Returns the WebView for [tabId], creating and configuring it if needed. */
     fun getOrCreate(
@@ -29,6 +33,8 @@ class WebViewPool(
     ): WebView {
         webViews[tabId]?.let { return it }
         val webView = WebView(appContext)
+        // Bind before any client, setting or load touches the WebView.
+        if (isPrivate && PrivateProfiles.bind(webView)) isolatedTabs.add(tabId)
         val (viewClient, chromeClient) = clientFactory(webView)
         webView.webViewClient = viewClient
         webView.webChromeClient = chromeClient

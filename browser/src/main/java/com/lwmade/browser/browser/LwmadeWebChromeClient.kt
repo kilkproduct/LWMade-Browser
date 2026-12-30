@@ -12,7 +12,6 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebChromeClient.FileChooserParams
-import com.lwmade.browser.privacy.PermissionPolicy
 import com.lwmade.browser.privacy.SitePermission
 
 /** Events from the WebChromeClient, consumed by the browser layer. */
@@ -40,12 +39,18 @@ class FileChooserRequest(
  * and the permission funnel.
  *
  * Every permission request (geolocation, camera, microphone, notifications,
- * protected media, MIDI) is decided by [PermissionPolicy], which denies in
+ * protected media, MIDI) is decided by [PermissionPolicy] through the injected decider, which denies in
  * milestone 1. No promotional or "ask later" prompts exist yet, so sites
  * simply receive a denial — safe by construction (see docs/SECURITY.md).
  */
 class LwmadeWebChromeClient(
     private val callbacks: WebChromeClientCallbacks,
+    /**
+     * Answers whether a capability is allowed for an origin. The default denies
+     * everything, so no permission is granted unless the app wires a decider.
+     */
+    private val permissionDecider: (SitePermission, String) -> com.lwmade.browser.privacy.PermissionDecision =
+        { _, _ -> com.lwmade.browser.privacy.PermissionDecision.DENY },
 ) : WebChromeClient() {
 
     override fun onProgressChanged(view: WebView, newProgress: Int) {
@@ -87,14 +92,21 @@ class LwmadeWebChromeClient(
         origin: String?,
         callback: GeolocationPermissions.Callback,
     ) {
-        val decision = PermissionPolicy.decide(SitePermission.GEOLOCATION, origin.orEmpty())
+        val decision = permissionDecider(SitePermission.GEOLOCATION, origin.orEmpty())
         val granted = decision == com.lwmade.browser.privacy.PermissionDecision.GRANT
         callback.invoke(origin, granted, false)
     }
 
     override fun onPermissionRequest(request: PermissionRequest) {
-        // Deny every requested resource; partial grants are a future feature.
-        request.deny()
+        // Grant only if every requested resource is supported and allowed for
+        // this origin. Anything else (including an unsupported mix) is denied.
+        val origin = request.origin?.toString().orEmpty()
+        val resources = request.resources.orEmpty()
+        val allowed = resources.isNotEmpty() && resources.all { resource ->
+            val capability = WebPermissions.toSitePermission(resource) ?: return@all false
+            permissionDecider(capability, origin) == com.lwmade.browser.privacy.PermissionDecision.GRANT
+        }
+        if (allowed) request.grant(resources) else request.deny()
     }
 
     // JS dialogs keep the platform default UI (no custom handlers needed).

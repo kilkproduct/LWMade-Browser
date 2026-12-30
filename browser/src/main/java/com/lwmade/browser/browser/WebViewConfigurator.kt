@@ -1,6 +1,5 @@
 package com.lwmade.browser.browser
 
-import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
 import com.lwmade.browser.privacy.FingerprintPolicy
@@ -49,7 +48,7 @@ object WebViewConfigurator {
         // Safe Browsing toggle (WebSettings API; minSdk is 26).
         webView.settings.safeBrowsingEnabled = config.safeBrowsingEnabled
 
-        CookieManager.getInstance().apply {
+        PrivateProfiles.cookieManagerFor(webView).apply {
             setAcceptCookie(true) // first-party cookies: required by most sites
             setAcceptThirdPartyCookies(webView, !config.thirdPartyCookiesBlocked)
         }
