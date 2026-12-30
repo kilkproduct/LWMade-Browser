@@ -91,4 +91,4 @@ Counts are a snapshot for this document; the requirements file is the source of 
 
 ## Final status
 
-This research assignment is complete at the document level: five deliverables exist in `docs/`. Their claims are verified to the depth stated in each file. Product behaviour was not changed. The largest open risks are private-tab isolation, deny-all permissions, the outdated WebKit pin, the uBO busy period, and the lack of any device-level test in this session.
+The research assignment is **not complete**. Five deliverables exist in `docs/`, but a session re-check against the code found claims that the earlier documents overstated (REQ-SEC-07 was marked unverified and is now partly verified; the renderer-unresponsive gap was missing; REQ-PRIV-02 was confirmed not met). The documents still need a full read-back of every requirement entry, and that work is open. Product behaviour was not changed. The largest open risks are private-tab isolation, deny-all permissions, the outdated WebKit pin, the uBO busy period, and the lack of any device-level test in this session.

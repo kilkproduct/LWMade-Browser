@@ -64,7 +64,8 @@ Contradictions with the existing checklist and docs are recorded under **Resolve
 - **Approach:** override `onRenderProcessGone`, remove and destroy the WebView, create a new one, return `true` (S5).
 - **APIs:** `WebViewClient.onRenderProcessGone` (API 26).
 - **Acceptance:** an instrumented test forces `chrome://crash` on a tab and asserts the app stays up and the tab reloads.
-- **Current status:** Met in code (tab WebView, background WebView). Instrumented test: **Unverified** for this session. S13 says WebView can crash the browser process if this callback is not overridden.
+- **Current status:** Met in code for crashes (tab WebView, background WebView; `LwmadeWebViewClient.onRenderProcessGone` returns `true`, and `BrowserViewModel.handleRenderProcessGone` destroys and recreates the tab WebView). Instrumented test: **Unverified** for this session. S13 says WebView can crash the browser process if this callback is not overridden.
+- **Gap found this session:** no `WebViewRenderProcessClient` is set anywhere in the source (searched `*.kt`), so an unresponsive renderer (`WebViewRenderProcessClient.onRenderProcessUnresponsive`, API 29, primary reference listed in RESEARCH.md §8) is never detected or handled. Adding this is a new requirement, not a current capability.
 
 ### REQ-SEC-06 — Dependency upgrade to a supported WebKit with CI proof
 - **Priority:** P1
@@ -81,7 +82,7 @@ Contradictions with the existing checklist and docs are recorded under **Resolve
 - **Benefit:** deep links and intent URLs cannot load into WebView unchecked (MASWE-0035, S15).
 - **Approach:** allowlist navigation schemes in `shouldOverrideUrlLoading`; route unknown schemes to the system with user confirmation or deny.
 - **Acceptance:** an instrumented test asserts `intent:` and `file:` navigations are not loaded inside a tab.
-- **Current status:** **Unverified**. The repository's `shouldOverrideUrlLoading` logic for tabs was not reviewed in this session. Mark as an item to check before Stage 2 closes.
+- **Current status:** **Partially met** (verified by reading code this session, not by an instrumented test). `LwmadeWebViewClient.handleNavigation` loads only `http`/`https` in tabs; `file`, `content`, `javascript`, `data` and other schemes are cancelled. `tel`, `mailto`, `sms`, `intent`, `market` and `geo` go to `BrowserViewModel` `onExternalScheme`, which calls `startActivity(Intent(ACTION_VIEW, uri))` with no user confirmation. The `intent:` scheme is not parsed with `Intent.parseUri`, so it is passed as a raw URI and is expected to fail with "No app can open this link". No instrumented test covers any of this.
 
 ### REQ-SEC-08 — Passkeys (WebAuthn) in WebView
 - **Priority:** P3
@@ -124,7 +125,7 @@ Contradictions with the existing checklist and docs are recorded under **Resolve
 - **Privacy/security:** on close, destroy all private WebViews first, then clean up. Deletion may be asynchronous and is not guaranteed to finish before the call returns (S4). Plan a "pending delete" marker for the next cold start, as the earlier session notes suggest.
 - **Acceptance:** cookie set in a private tab is absent from a normal tab; deletion removes it after restart; fallback is shown on a WebView without `MULTI_PROFILE`.
 - **Limitations:** WebView still has no Site Isolation (S12). Profile isolation does not stop a compromised renderer from reading its own profile.
-- **Current status:** **Not met**. Shared profile confirmed in `PRIVACY.md`.
+- **Current status:** **Not met**. Confirmed by source search this session: no `ProfileStore`, `Profile`, or `WebViewCompat.setProfile` use in any `src/main` Kotlin file, and `android:process` is not set in the manifest. Private tabs share the default WebView data directory. `WebView.setDataDirectorySuffix` (multi-process data separation) is also not used.
 
 ### REQ-PRIV-03 — Third-party cookie and partitioned cookie control
 - **Priority:** P2
