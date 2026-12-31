@@ -16,6 +16,8 @@ jobs:
         run: cargo test --manifest-path rust-core/Cargo.toml
       - name: Mirror harness (supplementary, toolchain-free environments)
         run: python3 tools/verify_filter_logic.py
+      - name: Filter engine timing probe (informational, not a pass/fail gate)
+        run: cargo run --release --manifest-path rust-core/Cargo.toml --example check_bench
 
   android:
     name: Kotlin unit tests + debug APK

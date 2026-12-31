@@ -830,16 +830,23 @@ class BrowserViewModel(
 
     // -- Filter lists --------------------------------------------------------------
 
+    /**
+     * Called once per blocked request. Reads the engine stats exactly once and
+     * derives the blocking snapshot from that read, so a block does not cost a
+     * second native stats call.
+     */
     private fun refreshEngineStats() {
-        _engineStats.value = deps.filterEngine.stats()
+        val stats = deps.filterEngine.stats()
+        _engineStats.value = stats
         _ruleCount.value = deps.filterEngine.ruleCount()
-        publishBlockingUi(counterSnapshot())
+        publishBlockingUi(snapshotOf(stats))
     }
 
     /** Point-in-time counters: Rust engine totals plus extension blocks. */
-    private fun counterSnapshot(): BlockingTotals {
-        val s = deps.filterEngine.stats()
-        return BlockingTotals(
+    private fun counterSnapshot(): BlockingTotals = snapshotOf(deps.filterEngine.stats())
+
+    private fun snapshotOf(s: EngineStats): BlockingTotals =
+        BlockingTotals(
             checked = s.checked,
             ads = s.blockedAds,
             trackers = s.blockedTrackers,
@@ -847,7 +854,6 @@ class BrowserViewModel(
             exceptions = s.exceptions,
             extensionBlocked = extensionBlockedCount.get(),
         )
-    }
 
     /** Called by the extension runtime when an extension blocks a request. */
     fun recordExtensionBlock() {
