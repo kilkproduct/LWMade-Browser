@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only sanitized upload copies in the app cache are shared with WebView. -->
+<paths>
+    <cache-path name="uploads" path="uploads/" />
+</paths>

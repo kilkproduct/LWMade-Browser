@@ -37,6 +37,7 @@ import com.lwmade.browser.privacy.UrlUtils
 import com.lwmade.browser.ui.viewmodel.BrowserViewModel
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -101,8 +102,14 @@ fun HistoryScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
             return
         }
 
+        // Entries arrive newest first; grouping keeps that order within each day.
+        val now = System.currentTimeMillis()
+        val groups = entries.groupBy { dayStart(it.visitedAtEpochMs) }
+
         LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(entries, key = { it.id }) { entry ->
+            groups.forEach { (day, dayEntries) ->
+            item { SectionHeader(dayLabel(day, now)) }
+            items(dayEntries, key = { it.id }) { entry ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -142,6 +149,7 @@ fun HistoryScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                 }
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
             }
+            }
         }
     }
 
@@ -164,3 +172,26 @@ fun HistoryScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
 }
 
 private val DATE_FORMAT = SimpleDateFormat("MMM d, yyyy · HH:mm", Locale.getDefault())
+
+/** Local midnight at the start of the day containing [epochMs]. */
+private fun dayStart(epochMs: Long): Long = Calendar.getInstance().apply {
+    timeInMillis = epochMs
+    set(Calendar.HOUR_OF_DAY, 0)
+    set(Calendar.MINUTE, 0)
+    set(Calendar.SECOND, 0)
+    set(Calendar.MILLISECOND, 0)
+}.timeInMillis
+
+/** "Today", "Yesterday", or the full local date for a day start from [dayStart]. */
+private fun dayLabel(dayStartMs: Long, nowMs: Long): String {
+    val today = dayStart(nowMs)
+    val yesterday = Calendar.getInstance().apply {
+        timeInMillis = today
+        add(Calendar.DAY_OF_YEAR, -1)
+    }.timeInMillis
+    return when (dayStartMs) {
+        today -> "Today"
+        yesterday -> "Yesterday"
+        else -> SimpleDateFormat("EEEE, d MMMM yyyy", Locale.getDefault()).format(Date(dayStartMs))
+    }
+}

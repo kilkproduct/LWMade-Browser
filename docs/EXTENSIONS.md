@@ -34,8 +34,11 @@ install storage and manager, but not the same runtime:
   installed package). A shim injected at document-start provides the
   callback-style `chrome.*` surface; calls cross the `__lwmadeHost`
   Android bridge, and host events are pushed back via `evaluateJavascript`.
-  Content scripts register as document-start scripts in each tab WebView
-  (page-started injection fallback on WebViews without that feature).
+  **Tab WebViews get no bridge and no content scripts.** A bridge there is
+  reachable by every page, so content-script injection was removed. This
+  also means user-installed extensions' `content_scripts` are **not
+  injected** in this release. Domain-specific uBO cosmetic filtering is
+  driven from the host instead (see WEBVIEW_LIMITATIONS.md).
 - **Request blocking**: the browser's interception path asks the runtime
   for a verdict after the built-in Rust engine allows a request. Verdicts
   come from uBO's own `webRequest.onBeforeRequest` listeners (with their
@@ -48,12 +51,25 @@ install storage and manager, but not the same runtime:
   filter lists in the Rust engine.
 - **Storage**: `chrome.storage.local` is backed by
   `storage/chrome-storage.json` inside the extension directory (atomic
-  writes). Values over ~1 MB serialized (uBO's compiled/selfie caches)
-  are acknowledged but not persisted — the page-side IndexedDB fast
-  cache still holds them for the session, and a cold boot simply
-  recompiles from the bundled lists. Persisting them made every
-  whole-store rewrite quadratic at boot and stalled first startup. `storage.sync`, `storage.managed`, and `storage.session` are
+  writes). A value whose serialized JSON exceeds 64K characters (uBO's
+  compiled filter caches are 1–2 MB each) is written to its own file,
+  `storage/blobs/<sha256(key)>.json`, and the main file keeps a marker.
+  Reads, snapshots, byte counts, and change sets return the real value.
+  Blob files are deleted only after the main file no longer refers to
+  them, and clearing storage deletes them all. Only values above a
+  32 MB sanity cap are skipped. Before this change, values over 1 MB
+  were dropped, so uBO recompiled its lists on every cold start.
+  `storage.sync`, `storage.managed`, and `storage.session` are
   deliberately absent — uBO feature-detects them and runs local-only.
+  Verified: `ExtensionJsonStorageTest` (JVM, run in CI). Whether
+  persisted caches shorten the busy period after the first boot has not
+  been measured on a device.
+- **Post-readiness busy period (open)**: after `background ready`, the
+  background page can take several seconds to answer verdict requests.
+  Evaluations that take longer than 500 ms fail open (allowed) and are
+  not cached. The emulator test retries the canonical-key block check
+  for this reason. The root cause of the busy period is not yet
+  identified.
 
 ### Supported in the bundled runtime
 
@@ -83,13 +99,15 @@ install storage and manager, but not the same runtime:
   blocking, cosmetic filtering, scriptlets, and settings persistence —
   the parts that run without those pages — work. This is a limitation of
   the current UI, not a broken promise: nothing pretends a popup exists.
+- **No network from the background page.** The background WebView may load only its own `https://lwmade.ubo` files. Remote fetches, XHR, and subframes from it get an empty 404. Because of this, uBO's own remote list updates cannot run; uBO runs only with the lists packaged in its own bundle. The app's separate list manager feeds the native engine, not uBO. The rule is `BackgroundPagePolicy`.
 - **Subframe scriptlet/CSS injection** beyond the main frame depends on
   WebView build support for document-start scripts in all frames;
   otherwise main-frame only.
-- **Cosmetic filtering timing**: with the page-started fallback (old
-  WebViews), uBO's content script lands after the page's own early scripts
-  may have run — expect an occasional flash before hidden elements are
-  removed. Document-start registration removes that flash where available.
+- **Cosmetic filtering timing**: the host triggers cosmetic CSS on
+  `onPageFinished`, so element hiding lands after load and may flash.
+  Scriptlets and generic cosmetic filters are not applied (see
+  WEBVIEW_LIMITATIONS.md). The cosmetic path has not been verified on a
+  device.
 
 ## User-installed extensions (legacy dispatcher)
 

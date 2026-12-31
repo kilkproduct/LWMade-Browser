@@ -178,6 +178,8 @@ fun PrivacyDashboardScreen(
                         StatRow("Requests checked", blockingUi.sessionChecked)
                         StatRow("Other blocked", blockingUi.sessionOther)
                         StatRow("Allowed by exception rule", blockingUi.sessionExceptions)
+                        // Shown separately: these come from the bundled extension, not the native engine.
+                        StatRow("Extension blocks (uBlock Origin)", blockingUi.sessionExtensionBlocked)
                         if (blockingUi.lifetimeAds > 0 || blockingUi.lifetimeTrackers > 0) {
                             val fmt = NumberFormat.getIntegerInstance()
                             Text(
@@ -413,7 +415,7 @@ private fun ClearDataDialog(
         text = {
             Column {
                 CheckRow("Browsing history", history) { history = it }
-                CheckRow("Cookies & cache", cookiesAndCache) { cookiesAndCache = it }
+                CheckRow("Cookies, site storage & cache", cookiesAndCache) { cookiesAndCache = it }
                 CheckRow("Download records & files (via Download Manager)", downloads) { downloads = it }
                 Text(
                     "Bookmarks, settings and filter lists are kept.",

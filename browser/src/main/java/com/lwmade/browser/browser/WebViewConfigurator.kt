@@ -1,6 +1,5 @@
 package com.lwmade.browser.browser
 
-import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
 import com.lwmade.browser.privacy.FingerprintPolicy
@@ -10,8 +9,9 @@ import com.lwmade.browser.privacy.PrivacyConfig
  * Applies the secure WebView baseline (spec §8, §11; see docs/SECURITY.md).
  *
  * Deliberate choices and their rationale:
- * - No JavaScript interfaces are ever added (`addJavascriptInterface` is not
- *   called anywhere). Website JS gets zero privileged bridges.
+ * - Website tab WebViews get no JavaScript interfaces. The only bridge in the app
+ *   is attached to the extension background WebView in ExtensionRuntime, which
+ *   is confined to its own origin (see docs/SECURITY.md). Tab WebViews never get one.
  * - `mixedContentMode = NEVER_ALLOW`: no cleartext subresources on HTTPS pages.
  * - File/content access fully disabled; file-URL origins cannot read files.
  * - JavaScript is enabled by default (the modern web does not work without
@@ -48,7 +48,7 @@ object WebViewConfigurator {
         // Safe Browsing toggle (WebSettings API; minSdk is 26).
         webView.settings.safeBrowsingEnabled = config.safeBrowsingEnabled
 
-        CookieManager.getInstance().apply {
+        PrivateProfiles.cookieManagerFor(webView).apply {
             setAcceptCookie(true) // first-party cookies: required by most sites
             setAcceptThirdPartyCookies(webView, !config.thirdPartyCookiesBlocked)
         }

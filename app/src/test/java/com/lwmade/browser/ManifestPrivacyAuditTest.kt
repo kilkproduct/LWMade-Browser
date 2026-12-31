@@ -53,6 +53,15 @@ class ManifestPrivacyAuditTest {
         assertTrue(manifest.contains("android:usesCleartextTraffic=\"false\""))
     }
 
+    @Test
+    fun webViewMetricsAreOptedOut() {
+        assertTrue(
+            "manifest must set WebView.MetricsOptOut=true",
+            manifest.contains("android:name=\"android.webkit.WebView.MetricsOptOut\"") &&
+                manifest.contains("android:value=\"true\""),
+        )
+    }
+
     private fun assertEqualsPermissionCount(expected: Int, actual: Int) {
         assertTrue("expected $expected permission(s), found $actual", expected == actual)
     }

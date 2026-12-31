@@ -70,7 +70,23 @@ fun BrowserApp(viewModel: BrowserViewModel) {
             viewModel.clearMessage()
         }
     }
-    LaunchedEffect(Unit) { viewModel.resumeWebViews() }
+    LaunchedEffect(Unit) {
+        viewModel.resumeWebViews()
+        viewModel.clearStagedUploads()
+    }
+
+    // File picker for `<input type=file>`. Only image types that can be sanitized are offered.
+    val fileChooser by viewModel.fileChooser.collectAsState()
+    val pickFiles = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris -> viewModel.onUploadPicked(uris) }
+    LaunchedEffect(fileChooser) {
+        fileChooser?.let { request ->
+            // If no document picker is available, cancel the page's request instead of crashing.
+            runCatching { pickFiles.launch(request.mimeTypes.toTypedArray()) }
+                .onFailure { viewModel.onUploadPicked(emptyList()) }
+        }
+    }
 
     fun openBrowser() {
         destination = Destination.BROWSER
@@ -133,6 +149,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                     Destination.SETTINGS -> SettingsScreen(
                         viewModel = viewModel,
                         onBack = { openBrowser() },
+                        onOpenDestination = { destination = it },
                     )
                     Destination.PRIVACY -> PrivacyDashboardScreen(
                         viewModel = viewModel,
@@ -152,12 +169,19 @@ fun BrowserApp(viewModel: BrowserViewModel) {
 
         pendingDownload?.let { pending ->
             val host = com.lwmade.browser.privacy.UrlUtils.hostOf(pending.url) ?: pending.url
+            val fileName = com.lwmade.browser.browser.DownloadHandler.sanitizeFileName(
+                android.webkit.URLUtil.guessFileName(pending.url, pending.contentDisposition, pending.mimeType),
+            )
+            val risky = com.lwmade.browser.browser.DownloadRisk.classify(fileName) ==
+                com.lwmade.browser.browser.DownloadRisk.Level.CONFIRM
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { viewModel.cancelPendingDownload() },
-                title = { androidx.compose.material3.Text("Start download?") },
+                title = {
+                    androidx.compose.material3.Text(if (risky) "Download a file that can run code?" else "Start download?")
+                },
                 text = {
                     androidx.compose.material3.Text(
-                        "Download from $host?\n${pending.mimeType ?: "Unknown type"}" +
+                        "Download ${fileName}\nfrom $host\n${pending.mimeType ?: "Unknown type"}" +
                             if (pending.contentLength > 0) {
                                 " · ${NumberFormat.getIntegerInstance().format(pending.contentLength)} bytes"
                             } else {

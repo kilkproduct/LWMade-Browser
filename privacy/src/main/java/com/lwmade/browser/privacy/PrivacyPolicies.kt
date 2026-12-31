@@ -34,7 +34,58 @@ enum class PermissionDecision { GRANT, DENY }
  * later does not touch the WebView plumbing.
  */
 object PermissionPolicy {
-    fun decide(permission: SitePermission, origin: String): PermissionDecision = PermissionDecision.DENY
+
+    /**
+     * Grants only when all three hold: the user stored ALLOW for this origin,
+     * the origin is known, and the Android runtime permission behind the
+     * capability is granted. Without any one of them the answer is DENY, so an
+     * undeclared Android permission can never be granted.
+     */
+    fun decide(
+        permission: SitePermission,
+        origin: String,
+        stored: StoredChoice? = null,
+        runtimeGranted: Boolean = false,
+    ): PermissionDecision =
+        if (stored == StoredChoice.ALLOW && runtimeGranted && origin.isNotBlank()) {
+            PermissionDecision.GRANT
+        } else {
+            PermissionDecision.DENY
+        }
+}
+
+/** The user's saved answer for one origin and permission. */
+enum class StoredChoice { ALLOW, BLOCK }
+
+/**
+ * Per-origin permission memory, stored on device only. Keys are
+ * "origin|PERMISSION". [persist] receives the full map after each change.
+ */
+class SitePermissionStore(
+    initial: Map<String, StoredChoice> = emptyMap(),
+    private val persist: (Map<String, StoredChoice>) -> Unit = {},
+) {
+    private val choices = initial.toMutableMap()
+
+    @Synchronized
+    fun choiceFor(permission: SitePermission, origin: String): StoredChoice? =
+        choices[key(permission, origin)]
+
+    @Synchronized
+    fun set(permission: SitePermission, origin: String, choice: StoredChoice) {
+        choices[key(permission, origin)] = choice
+        persist(choices.toMap())
+    }
+
+    @Synchronized
+    fun clear(permission: SitePermission, origin: String) {
+        if (choices.remove(key(permission, origin)) != null) persist(choices.toMap())
+    }
+
+    @Synchronized
+    fun all(): Map<String, StoredChoice> = choices.toMap()
+
+    private fun key(permission: SitePermission, origin: String) = "$origin|${permission.name}"
 }
 
 /** Support level of a fingerprinting defense on Android System WebView. */
@@ -62,9 +113,10 @@ data class FingerprintDefense(
  * farbling, ICE candidate filtering in `FingerprintShield`) the surface is
  * reported PARTIAL, never SUPPORTED: a determined site can detect wrapped
  * prototypes, and surfaces with no usable hook (screen size, timezone,
- * text-width font enumeration) stay UNSUPPORTED. Noise is seeded per
- * origin + position so repeat visits to the same site are consistent —
- * per-load randomisation would make each visit *more* unique. See
+ * font enumeration) stay UNSUPPORTED. Noise is seeded per app session +
+ * site + pixel position, so repeat visits to the same site are consistent
+ * within a session; a restart changes the seed. Per-load randomisation would
+ * make each visit *more* unique. See
  * docs/PRIVACY.md for the full table.
  */
 object FingerprintPolicy {
@@ -96,9 +148,10 @@ object FingerprintPolicy {
                 status = if (on) DefenseStatus.PARTIAL else DefenseStatus.UNSUPPORTED,
                 detail = if (on) {
                     "Graphics readouts sites collect are slightly altered per site (the same " +
-                        "way on every visit to that site), so your device looks less distinctive. " +
-                        "This only partly helps: determined sites can still detect the alteration, " +
-                        "and audio fingerprinting is not covered."
+                        "way on every visit to that site during one app session), so your device " +
+                        "looks less distinctive. " +
+                        "This only partly helps: determined sites can still detect the alteration. " +
+                        "Audio processing readouts get the same per-site treatment."
                 } else {
                     "Sites get exact graphics readouts while fingerprint defenses are off. " +
                         "Turn them on in Settings to enable the partial protection."
@@ -108,18 +161,30 @@ object FingerprintPolicy {
                 area = "Installed fonts",
                 status = if (on) DefenseStatus.PARTIAL else DefenseStatus.UNSUPPORTED,
                 detail = if (on) {
-                    "Rendered text pixels are altered like other graphics, but sites can still " +
-                        "estimate your installed fonts from text widths. Android offers no font " +
-                        "allowlist for WebView, so this remains partly exposed."
+                    "Text width measurements get a tiny per-site offset, which breaks exact " +
+                        "matching of installed fonts. Sites can still estimate fonts from other " +
+                        "measurements, and Android offers no font allowlist for WebView."
                 } else {
                     "Sites can enumerate installed fonts while fingerprint defenses are off."
                 },
             ),
             FingerprintDefense(
+                area = "Hardware details",
+                status = if (on) DefenseStatus.PARTIAL else DefenseStatus.UNSUPPORTED,
+                detail = if (on) {
+                    "CPU core count, memory size, colour depth, and GPU vendor and renderer " +
+                        "names are reported as coarse or generic values. Screen size and pixel " +
+                        "density are not changed: sites need them for layout."
+                } else {
+                    "Your CPU core count, memory size, GPU name, and colour depth are visible " +
+                        "to sites while fingerprint defenses are off."
+                },
+            ),
+            FingerprintDefense(
                 area = "Screen size & device details",
                 status = DefenseStatus.UNSUPPORTED,
-                detail = "Your screen size and device capabilities are visible to sites. " +
-                    "Android gives this browser no way to hide them.",
+                detail = "Your screen size and pixel density are visible to sites. " +
+                    "Changing them would break page layout, so this browser does not hide them.",
             ),
             FingerprintDefense(
                 area = "User agent",

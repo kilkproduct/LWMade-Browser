@@ -45,7 +45,7 @@ This app contains no added analytics or telemetry tracking, no accounts and no c
 - Blocking runs inside WebView's request callback. Requests from service workers, cached resources and code outside WebView pass by it, and WebSocket blocking depends on the WebView build.
 - Cosmetic rules (the `##` hide rules) are counted during parsing and then ignored. WebView offers no supported way to inject stylesheets, and this app does not use JavaScript injection as a workaround.
 - WebView does not report what kind of resource a request is for, so the app infers the type from headers and the URL. Rules limited to one type, such as `$script`, therefore match approximately.
-- Fingerprint defenses cover cookies, site permissions and geolocation. Canvas, WebGL, screen size and hardware signals stay visible to websites, and the privacy dashboard marks those areas as unsupported.
+- Fingerprint defenses are on by default. They cover cookies, site permissions and geolocation, and add partial, JavaScript-level protection for canvas, WebGL, audio and font-measurement readouts, plus coarse CPU, memory and GPU strings. Screen size, pixel density, timezone and language stay visible to websites. The privacy dashboard labels each area as supported, partial or unsupported.
 - Extensions get a subset of Manifest V2. Background pages, `chrome.webRequest` and isolated content-script worlds have no equivalent on WebView, and Manifest V3 files are refused at install time.
 - Private tabs share one WebView profile. They stay out of history, bookmarks and tab restore, while cookies and cache are cleared on request rather than isolated per tab.
 

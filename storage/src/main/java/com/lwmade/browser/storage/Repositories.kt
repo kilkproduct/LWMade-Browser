@@ -10,6 +10,8 @@ interface BookmarkRepository {
     /** Inserts or replaces (by URL). Returns the row id. */
     suspend fun upsert(bookmark: Bookmark): Long
     suspend fun delete(id: Long)
+    /** Updates title and URL. Returns false if no row has this id. Throws on a duplicate URL. */
+    suspend fun update(bookmark: Bookmark): Boolean
     suspend fun deleteByUrl(url: String)
     suspend fun isBookmarked(url: String): Boolean
 }
@@ -43,6 +45,9 @@ class SqliteBookmarkRepository(private val db: BrowserDatabase) : BookmarkReposi
     override suspend fun delete(id: Long) {
         withContext(Dispatchers.IO) { db.deleteBookmark(id) }
     }
+
+    override suspend fun update(bookmark: Bookmark): Boolean =
+        withContext(Dispatchers.IO) { db.updateBookmark(bookmark.id, bookmark.title, bookmark.url) > 0 }
 
     override suspend fun deleteByUrl(url: String) {
         withContext(Dispatchers.IO) { db.deleteBookmarkByUrl(url) }

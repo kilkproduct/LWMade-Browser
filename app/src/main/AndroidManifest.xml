@@ -22,6 +22,25 @@
         android:theme="@style/Theme.LWMadeBrowser"
         android:usesCleartextTraffic="false">
 
+        <!-- Stop WebView from sending diagnostic metrics to Google. -->
+        <meta-data
+            android:name="android.webkit.WebView.MetricsOptOut"
+            android:value="true" />
+
+        <!--
+          Serves sanitized copies of files the user uploads through a page's file input.
+          Only the app cache folder `uploads/` is shared, and only with this app.
+          -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.uploads"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/upload_paths" />
+        </provider>
+
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"

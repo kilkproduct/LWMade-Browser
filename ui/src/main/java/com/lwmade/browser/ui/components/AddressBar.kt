@@ -2,7 +2,6 @@ package com.lwmade.browser.ui.components
 
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -65,7 +64,6 @@ fun AddressBar(
             onValueChange = { text = it },
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 8.dp, vertical = 4.dp)
                 .onFocusChanged { focused = it.isFocused },
             // One line, ellipsised: on narrow widths the hint otherwise wraps
             // and inflates the omnibox to twice its intended height.
@@ -102,9 +100,8 @@ fun AddressBar(
                 null
             },
             singleLine = true,
-            // Deliberately not a full pill (theme shapes cap rounding at 16dp);
-            // a utility omnibox reads better as a rounded rectangle.
-            shape = MaterialTheme.shapes.large,
+            // Small radius (4dp): a utility omnibox reads as a field, not a pill.
+            shape = MaterialTheme.shapes.extraSmall,
             // Tonal container (not an outlined box): resting state reads as a
             // recessed field on the toolbar surface; focus lifts one tonal
             // step and shows the primary border.

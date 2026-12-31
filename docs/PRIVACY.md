@@ -36,7 +36,7 @@ The app collects **no data off-device**. Locally stored, all in app-private stor
 | Extension packages + storage | `files/extensions/<id>/` | Per-extension isolated `storage.json` |
 | Cookies/cache/DOM storage | WebView profile (system-managed) | Cleared via "Clear browsing data" |
 
-Clearing: History screen (single entries or all), privacy dashboard → Clear browsing data (history / cookies & cache / download records+files), downloads screen (per-file remove). Bookmarks and settings survive those flows by design and are removable individually.
+Clearing: History screen (single entries or all), privacy dashboard → Clear browsing data (history / cookies, site storage & cache / download records+files). "Site storage" covers the WebView cookie jar, localStorage, WebSQL and the HTTP cache. IndexedDB and service-worker registrations are not claimed to be cleared. Downloads screen (per-file remove). Bookmarks and settings survive those flows by design and are removable individually.
 
 ## Private browsing
 
@@ -50,17 +50,34 @@ Full detail: [WEBVIEW_LIMITATIONS.md](WEBVIEW_LIMITATIONS.md). Blocking via `sho
 
 On by default (security feature; disabling removes a real protection). Implemented with the API-26+ `WebView.setSafeBrowsingEnabled` toggle in `WebViewConfigurator`. What it sends is governed by Google's Safe Browsing protocol and the installed WebView provider — this app cannot audit Google's binary; the toggle exists precisely so users who distrust that trade-off can opt out. Verified: the toggle is wired to settings and applied to every WebView (`WebViewConfiguratorTest` covers the surrounding baseline on-device).
 
+## File uploads (metadata removal)
+
+When a site opens a file picker, the app offers **only JPEG and PNG images**. A page that asks only for other types (PDF, Office, video, audio, or anything else) gets no picker, so an unsanitized file cannot be uploaded through this path.
+
+Each picked file is read, its format is detected from its bytes (the file name and MIME type are not trusted), and a copy is written with metadata removed:
+
+- **JPEG**: EXIF (including GPS), XMP, comments and other application metadata segments are removed. Colour profile, JFIF and image data are kept byte for byte. Bytes after the end-of-image marker are removed.
+- **PNG**: text chunks (`tEXt`, `zTXt`, `iTXt`), `eXIf` and `tIME` chunks are removed. Image chunks are kept unchanged.
+- **Malformed or truncated files are refused** and not uploaded, with a message. They are never passed through unchanged.
+- **Originals are not modified or deleted.** Sanitized copies live in the app cache and are served through a FileProvider limited to that folder. They are deleted before the next picker opens and at app start.
+- Files over 25 MB are refused.
+
+Not covered: WebP, PDF, DOCX, MP3, MP4 and any other format; camera capture; drag-and-drop (not part of this path and not tested); uploads a page creates in JavaScript (for example a canvas or a generated Blob). Those paths do not go through the picker and are not sanitized. The removal is verified by JVM unit tests on synthetic files; it has not yet been checked on a device with real camera photos.
+
 ## Fingerprinting defenses
 
-Two layers: native settings where WebView exposes an API, and — when fingerprint defenses are on — a document-start script (`FingerprintShield`, androidx.webkit) that filters *readbacks* only (what a site can read out of canvas/WebGL/WebRTC), never the displayed rendering. Nothing is randomised per-load (that would increase uniqueness): canvas noise is seeded per site and position, so repeat visits to the same site read consistently. JS-level filtering is detectable by a determined site, so those rows are **Partial**, never **Supported**. The in-app dashboard mirrors this table (`FingerprintPolicy`).
+Two layers: native settings where WebView exposes an API, and — when fingerprint defenses are on — a document-start script (`FingerprintShield`, androidx.webkit) that filters *readbacks* only (what a site can read out of canvas/WebGL/WebRTC), never the displayed rendering. Nothing is randomised per-load (that would increase uniqueness): canvas noise is seeded per app session, site and pixel position, so repeat visits to the same site read consistently within one app session. The seed changes after the app process restarts, so a site cannot link the same device across restarts. JS-level filtering is detectable by a determined site, so those rows are **Partial**, never **Supported**. The in-app dashboard mirrors this table (`FingerprintPolicy`).
 
 | Surface | Status | Detail |
 |---|---|---|
 | Third-party cookies | **Supported** | Blocked by default (`CookieManager.setAcceptThirdPartyCookies(false)`), toggleable |
 | Site permissions (geo/camera/mic/notifications/…) | **Supported** | Denied by default (`PermissionPolicy`); geolocation setting also off under fingerprint protection |
-| Canvas & graphics (WebGL readback) | **Partial** (defenses on) | `getImageData`/`toDataURL`/`toBlob`/`readPixels` results are perturbed by a site-seeded ±1 per channel. Displayed pixels are untouched. AudioContext fingerprinting is **not** covered, and wrapped prototypes are detectable — hence Partial, not Supported. **Unsupported** with defenses off. |
-| Installed fonts | **Partial** (defenses on) | Rendered-text pixels are altered like other graphics, but text-width metrics still leak the font list; WebView has no font allowlist. **Unsupported** with defenses off. |
-| Screen size, DPR, hardwareConcurrency, deviceMemory | **Unsupported** | Renderer reports real device values; no override API |
+| Canvas & graphics (WebGL readback) | **Partial** (defenses on) | `getImageData`/`toDataURL`/`toBlob`/`readPixels` results are perturbed by a per-session, per-site ±1 per channel. Displayed pixels are untouched. WebGL unmasked vendor/renderer strings are replaced with generic `WebKit` values. Wrapped prototypes are detectable, hence Partial. **Unsupported** with defenses off. |
+| Audio (AudioContext readback) | **Partial** (defenses on) | `AudioBuffer.getChannelData` non-silent samples get a ~1e-7 per-session, per-site offset (silence unchanged); `AnalyserNode.getFloatFrequencyData` gets a tiny per-session, per-site offset. Same wrapped-prototype limitation. **Unsupported** with defenses off. |
+| Installed fonts | **Partial** (defenses on) | `measureText().width` gets a sub-0.001 px per-session, per-site offset, which breaks exact width matching. Other measurements still reveal the font list; WebView has no font allowlist. **Unsupported** with defenses off. |
+| Hardware (hardwareConcurrency, deviceMemory, colorDepth) | **Partial** (defenses on) | `hardwareConcurrency` is bucketed down to a power of two, capped at 8; `deviceMemory` to a standard bucket; `colorDepth` capped at 24. Values already lower are unchanged. **Unsupported** with defenses off. |
+| Screen size, DPR, pixelDepth | **Unsupported** | Left real: sites use them for layout and media queries, and changing them breaks pages |
+| Session identity | **Supported** | Farbling key = per-app-process random key + registrable domain of the top-level page (third-party frames use the top site when readable). Private tabs use a second key. The key changes after an app restart and is never persisted. |
 | User-Agent | **Partial** | Default WebView UA kept (contains device model + WebView version). Not spoofed by default because UA lies break sites and fingerprint worse |
 | Timezone / locale | **Unsupported** | OS values, no WebView override |
 | WebRTC local IPs | **Partial** | With defenses on, private-address (RFC1918/link-local/ULA) ICE candidates are filtered from `icecandidate` events, local SDP and `getStats()`. Public (srflx) and relay candidates pass, so during a call a site can still learn your public IP — no browser setting can prevent that without a relay. With defenses off, local addresses may be exposed depending on the WebView build. |

@@ -15,13 +15,18 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.lwmade.browser.extensions.UboReadinessPolicy.RuntimeState
 import com.lwmade.browser.privacy.ResourceType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancelChildren
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -91,6 +96,37 @@ class ExtensionRuntime(
     @Volatile private var startedAtMs = 0L
     @Volatile private var bgReady = false
 
+    /**
+     * Observable lifecycle state. `READY` means uBO's own background engine
+     * has finished compiling its filter lists and its `webRequest` listener
+     * is answering — not merely that the WebView loaded a page.
+     */
+
+    /**
+     * Consumer/diagnostic view of the bundled runtime. `blockedRequests`
+     * counts requests uBO actually cancelled (never the Rust engine's
+     * verdicts); `timeoutCount` counts decisions that failed open because
+     * the background page did not answer in time. Both are session-scoped.
+     */
+    data class RuntimeStatus(
+        val state: RuntimeState = RuntimeState.DISABLED,
+        val blockedRequests: Long = 0,
+        val timeoutCount: Long = 0,
+        val filterListCount: Int = 0,
+        val ruleCount: Int = 0,
+        val lastError: String? = null,
+    )
+
+    private val _status = MutableStateFlow(RuntimeStatus())
+    val status: StateFlow<RuntimeStatus> = _status.asStateFlow()
+
+    private val blockedTotal = AtomicLong(0)
+    private val timeoutTotal = AtomicLong(0)
+    @Volatile private var filterListCountCache = 0
+    @Volatile private var ruleCountCache = 0
+    private var readinessJob: Job? = null
+
+
     /** Bumped on every background page (re)load; tab events replay once per generation. */
     private val bgGeneration = AtomicInteger(0)
     private val replayedBgGeneration = AtomicInteger(-1)
@@ -129,9 +165,6 @@ class ExtensionRuntime(
 
     private class PreparedTab(
         val tabKey: String,
-        val nonce: String,
-        var docStartToken: Any?,
-        var docStartOk: Boolean,
     )
 
     private val preparedTabs: MutableMap<WebView, PreparedTab> =
@@ -145,7 +178,6 @@ class ExtensionRuntime(
      */
     private val retiredWebViews: MutableSet<WebView> =
         Collections.synchronizedSet(Collections.newSetFromMap(java.util.WeakHashMap()))
-    private val nonceByTabKey = ConcurrentHashMap<String, String>()
 
     // -- Bridge pending replies ----------------------------------------------
 
@@ -193,21 +225,50 @@ class ExtensionRuntime(
         },
     )
     private val requestSeq = AtomicLong(0)
-    private val lastReadyProbeMs = AtomicLong(0)
 
     val isRunning: Boolean get() = running.get()
 
     /**
-     * True once uBO's background page has registered its request listener.
-     * Polling this also drives the throttled readiness probe (see
-     * [maybeProbeBackgroundReady]), so readiness can latch without the
-     * blocking path having run first.
+     * True once uBO's background page has registered its request listener
+     * and its filter engine is frozen. Readiness is driven by an
+     * independent probe loop started with the background page
+     * ([startReadinessLoop]); it never depends on [shouldBlock] being
+     * called, so the original deadlock (readiness gated behind the
+     * blocking path that itself waited for readiness) cannot recur.
      */
-    val isReady: Boolean
-        get() {
-            maybeProbeBackgroundReady()
-            return bgReady
-        }
+    val isReady: Boolean get() = bgReady
+
+    /**
+     * Recomputes and publishes [status]. Safe from any thread and free of
+     * I/O: list/rule counts are cached at boot ([refreshStoreCounts]) so this
+     * can run on the binder thread from [shouldBlock].
+     */
+    private fun publishStatus() {
+        val state = UboReadinessPolicy.stateFor(
+            running = running.get(),
+            enabled = installed?.enabled != false,
+            ready = bgReady,
+            elapsedSinceStartMs = System.currentTimeMillis() - startedAtMs,
+        )
+        _status.value = RuntimeStatus(
+            state = state,
+            blockedRequests = blockedTotal.get(),
+            timeoutCount = timeoutTotal.get(),
+            filterListCount = filterListCountCache,
+            ruleCount = ruleCountCache,
+            lastError = lastBootError,
+        )
+    }
+
+    /** Reads list/rule counts from uBO's storage. Called once per boot, off the request path. */
+    private fun refreshStoreCounts() {
+        val snap = runCatching { jsonStorage?.snapshot() }.getOrNull() ?: return
+        val avail = snap.optJSONObject("availableFilterLists")
+        filterListCountCache = avail?.length() ?: 0
+        ruleCountCache = avail?.keys()?.asSequence()?.sumOf { key ->
+            avail.optJSONObject(key)?.optInt("entryCount", 0) ?: 0
+        } ?: 0
+    }
 
     /** Compact boot-state summary for tests/diagnostics (no user data). */
     val debugStatus: String
@@ -225,8 +286,10 @@ class ExtensionRuntime(
                 val selfieLen = snap.opt("selfie")?.toString()?.length ?: -1
                 "storeN=${snap.length()} lists=$counts selfieLen=$selfieLen"
             }.getOrDefault("storeInfo=unavailable")
-            return "running=${running.get()} ready=$bgReady extDir=${extDir != null} " +
-                "storageListener=$storageListenerActive startedAtMs=$startedAtMs " +
+            return "state=${_status.value.state} running=${running.get()} ready=$bgReady " +
+                "extDir=${extDir != null} storageListener=$storageListenerActive " +
+                "startedAtMs=$startedAtMs blocked=${blockedTotal.get()} " +
+                "timeouts=${timeoutTotal.get()} " +
                 "lastError=${lastBootError ?: "none"} $storeInfo"
         }
 
@@ -250,8 +313,12 @@ class ExtensionRuntime(
             val dir = manager.extensionDir(BundledExtension.ID)
             installed = ext
             extDir = dir
+            blockedTotal.set(0)
+            timeoutTotal.set(0)
+            publishStatus()
             jsonStorage = ExtensionJsonStorage(dir)
             seedBootHiddenSettings(jsonStorage!!)
+            refreshStoreCounts()
             manifestJson = runCatching { JSONObject(File(dir, "manifest.json").readText()) }.getOrNull()
             messagesJson = runCatching {
                 JSONObject(File(dir, "_locales/en/messages.json").readText())
@@ -305,6 +372,8 @@ class ExtensionRuntime(
     fun shutdown() {
         mainHandler.post { stopBackground() }
         scope.coroutineContext.cancelChildren()
+        readinessJob?.cancel()
+        publishStatus()
     }
 
     private fun startBackground() {
@@ -317,6 +386,9 @@ class ExtensionRuntime(
         storageListenerActive = false
         lastBootError = null
         verdictCache.clear()
+        blockedTotal.set(0)
+        timeoutTotal.set(0)
+        publishStatus()
 
         val webView = WebView(appContext)
         webView.settings.apply {
@@ -326,7 +398,7 @@ class ExtensionRuntime(
             allowContentAccess = false
             setSupportMultipleWindows(false)
         }
-        webView.addJavascriptInterface(Bridge(BridgeContext.BACKGROUND, null, webView), BRIDGE_NAME)
+        webView.addJavascriptInterface(Bridge(webView), BRIDGE_NAME)
         webView.webViewClient = BackgroundClient()
         webView.webChromeClient = BackgroundChromeClient()
 
@@ -341,30 +413,52 @@ class ExtensionRuntime(
             // The served background.html always carries the shim inline too
             // (see serveExtensionFile), so a failed registration is not fatal.
         }
-        registerDocStartForPreparedTabs()
         bgWebView = webView
         webView.loadUrl("$ORIGIN/background.html")
+        startReadinessLoop()
+    }
+
+    /**
+     * Independent readiness probe. Runs from the moment the background
+     * page is created — before any page request can be blocked — and
+     * polls the page's `__lwmadeReady` flag until uBO has registered its
+     * `webRequest` listener and frozen its filter engine. This is the
+     * structural fix for the original deadlock: readiness used to be
+     * latched only inside the `shouldBlock` execution path, while the
+     * host waited for readiness before invoking that path.
+     *
+     * The loop is bounded ([UboReadinessPolicy.READY_TIMEOUT_MS]); on timeout the runtime is
+     * reported [RuntimeState.DEGRADED] with an error instead of silently
+     * claiming protection. Exactly one loop runs at a time.
+     */
+    private fun startReadinessLoop() {
+        readinessJob?.cancel()
+        readinessJob = scope.launch {
+            while (isActive && running.get() && !bgReady) {
+                if (System.currentTimeMillis() - startedAtMs > UboReadinessPolicy.READY_TIMEOUT_MS) {
+                    lastBootError = "uBO did not become ready within ${UboReadinessPolicy.READY_TIMEOUT_MS / 1000}s"
+                    publishStatus()
+                    return@launch
+                }
+                probeBackgroundReady()
+                if (bgReady) {
+                    publishStatus()
+                    return@launch
+                }
+                delay(READY_PROBE_INTERVAL_MS)
+            }
+        }
     }
 
     private fun stopBackground() {
         if (!running.get()) return
         running.set(false)
         bgReady = false
+        readinessJob?.cancel()
         verdictCache.clear()
         alarmJobs.values.forEach { it.cancel() }
         alarmJobs.clear()
         portPairs.clear()
-        // Ask content scripts to shut down their ports. Document-start
-        // registrations stay in place (androidx.webkit 1.12 has no removal
-        // API); the content bridge drops all messages while disabled, and
-        // injections re-connect cleanly when the runtime restarts.
-        val preparedSnapshot = synchronized(preparedTabs) { preparedTabs.values.toList() }
-        preparedSnapshot.forEach { prepared ->
-            val webView = tabWebViewProvider?.invoke(prepared.tabKey)
-            if (webView != null) {
-                webView.evaluateJavascript("try{window.vAPI&&vAPI.messaging&&vAPI.messaging.shutdown()}catch(e){}", null)
-            }
-        }
         val webView = bgWebView
         bgWebView = null
         if (webView != null) {
@@ -375,6 +469,7 @@ class ExtensionRuntime(
                 webView.destroy()
             }
         }
+        publishStatus()
     }
 
     // =========================================================================
@@ -390,7 +485,6 @@ class ExtensionRuntime(
             val removed = tabsByKey.values.filter { it.key !in incomingKeys }
             removed.forEach { info ->
                 tabsByKey.remove(info.key)
-                nonceByTabKey.remove(info.key)
                 lastUrlByTabKey.remove(info.key)
                 events += "tabs.onRemoved" to JSONArray().put(info.intId).put(JSONObject().put("windowId", WINDOW_ID).put("isWindowClosing", false))
             }
@@ -476,16 +570,11 @@ class ExtensionRuntime(
                 ),
             )
         }
-        // Fallback injection for WebViews without document-start support.
-        val webView = tabWebViewProvider?.invoke(tabKey) ?: return
-        val prepared = preparedTabs[webView] ?: return
-        if (running.get() && !prepared.docStartOk && webView !in retiredWebViews) {
-            runCatching { webView.evaluateJavascript(buildContentScript(prepared), null) }
-        }
     }
 
     fun onTabPageFinished(tabKey: String, url: String) {
         val info = synchronized(tabsLock) { tabsByKey[tabKey] } ?: return
+        triggerCosmeticFilters(tabKey, url)
         dispatchToBackground(
             listOf(
                 "webNavigation.onCompleted" to JSONArray().put(
@@ -534,80 +623,59 @@ class ExtensionRuntime(
                 .map { it.key }
             stale.forEach { retiredWebViews.add(it) }
         }
-        val nonce = randomNonce(24)
-        nonceByTabKey[tabKey] = nonce
-        val prepared = PreparedTab(tabKey, nonce, null, false)
-        preparedTabs[webView] = prepared
-        webView.addJavascriptInterface(Bridge(BridgeContext.CONTENT, tabKey, webView), BRIDGE_NAME)
-        if (running.get()) {
-            registerDocStartScript(webView, prepared)
-        }
+        // SECURITY: no JavaScript bridge and no content script is attached to
+        // tab WebViews. A bridge there is reachable by every website the user
+        // visits (a page-side nonce cannot hide it: the page can read it), so
+        // uBO's page-side features are not used. Domain-specific cosmetic
+        // filtering is driven from the host instead (see triggerCosmeticFilters).
+        preparedTabs[webView] = PreparedTab(tabKey)
     }
 
-    private fun registerDocStartForPreparedTabs() {
-        synchronized(preparedTabs) {
-            preparedTabs.entries.forEach { (webView, prepared) ->
-                if (prepared.docStartToken == null) registerDocStartScript(webView, prepared)
-            }
-        }
-    }
-
-    private fun registerDocStartScript(webView: WebView, prepared: PreparedTab) {
-        // Tabs prepared before the bundled install finished have no package
-        // dir yet: leave the token null so registration (or the page-started
-        // fallback) happens once the runtime is actually up.
-        if (extDir == null) return
-        try {
-            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-            val script = buildContentScript(prepared)
-            if (script.isEmpty()) return
-            val token = WebViewCompat.addDocumentStartJavaScript(
-                webView, script, CONTENT_ORIGIN_RULES,
+    /**
+     * Domain-specific cosmetic filtering without any page-visible bridge.
+     *
+     * uBO computes its element-hiding selectors (including `#@#` exceptions)
+     * when its content script bootstraps. The host replays exactly that
+     * bootstrap message to the background over the same port handlers the
+     * content script would use. uBO then calls `vAPI.tabs.insertCSS`, which
+     * this host applies as JSON-quoted CSS only. Only the main frame is
+     * covered, and generic (page-DOM-dependent) selectors are not applied.
+     */
+    private fun triggerCosmeticFilters(tabKey: String, url: String) {
+        if (!running.get() || !(url.startsWith("http://") || url.startsWith("https://"))) return
+        val bg = bgWebView ?: return
+        synchronized(tabsLock) { tabsByKey[tabKey] } ?: return
+        val portId = "host-cosmetic-" + messageRequestSeq.incrementAndGet()
+        // uBO's own content-side envelope: {channel, msgId, msg}. Matches
+        // vAPI.messaging.send('contentscript', ...) in its vapi-client.js.
+        val envelope = JSONObject()
+            .put("channel", "contentscript")
+            .put("msgId", 0)
+            .put(
+                "msg",
+                JSONObject()
+                    .put("what", "retrieveContentScriptParameters")
+                    .put("url", url)
+                    .put("needScriptlets", false),
             )
-            prepared.docStartToken = token
-            prepared.docStartOk = token != null
-        } catch (t: Throwable) {
-            prepared.docStartOk = false
-        }
-    }
-
-    private fun buildContentScript(prepared: PreparedTab): String {
-        val dir = extDir ?: return ""
-        val shim = readAsset(SHIM_CONTENT_ASSET) ?: return ""
-        val config = JSONObject()
-            .put("origin", ORIGIN)
-            .put("id", EXTENSION_ID)
-            .put("nonce", prepared.nonce)
-            .put("messages", messagesJson ?: JSONObject())
-        val out = StringBuilder()
-        out.append("window.__lwmadeConfig=").append(jsonForScript(config)).append(";\n")
-        out.append(MATCHER_JS).append('\n')
-        out.append(shim).append('\n')
-        val manifest = manifestJson
-        if (manifest != null) {
-            val specs = manifest.optJSONArray("content_scripts") ?: JSONArray()
-            for (i in 0 until specs.length()) {
-                val spec = specs.optJSONObject(i) ?: continue
-                val matches = spec.optJSONArray("matches") ?: JSONArray()
-                val jsFiles = spec.optJSONArray("js") ?: JSONArray()
-                val cssFiles = spec.optJSONArray("css") ?: JSONArray()
-                if (jsFiles.length() == 0 && cssFiles.length() == 0) continue
-                out.append("if(window.__lwmadeMatches(location.href,")
-                    .append(matches.toString()).append(")){\n")
-                for (j in 0 until jsFiles.length()) {
-                    val rel = jsFiles.optString(j).removePrefix("/")
-                    val code = safeReadExtensionFile(dir, rel) ?: continue
-                    out.append(code).append('\n')
-                }
-                for (j in 0 until cssFiles.length()) {
-                    val rel = cssFiles.optString(j).removePrefix("/")
-                    val css = safeReadExtensionFile(dir, rel) ?: continue
-                    out.append(cssInjectionJs(css))
-                }
-                out.append("}\n")
-            }
-        }
-        return out.toString()
+        evalOnWebView(
+            bg,
+            "window.__lwmadePortConnect && window.__lwmadePortConnect(" + JSONObject.quote(portId) + "," +
+                JSONObject.quote("contentscript") + "," + JSONObject.quote(senderForTabKey(tabKey).toString()) + ")",
+        )
+        // uBO's handler is async and calls vAPI.tabs.insertCSS after its
+        // awaits. Disconnecting only removes this host-side port; it does not
+        // cancel the handler, and the callback is a no-op, so the CSS still
+        // lands. Posts run in order on the background WebView's main thread.
+        evalOnWebView(
+            bg,
+            "window.__lwmadePortMessage && window.__lwmadePortMessage(" + JSONObject.quote(portId) + "," +
+                JSONObject.quote(envelope.toString()) + ")",
+        )
+        evalOnWebView(
+            bg,
+            "window.__lwmadePortDisconnect && window.__lwmadePortDisconnect(" + JSONObject.quote(portId) + ")",
+        )
     }
 
     private fun buildBackgroundScript(): String {
@@ -642,12 +710,12 @@ class ExtensionRuntime(
             // Mirror uBO's own suspend behavior until its listener registers:
             // hold subresources, let the main frame through. Fail open after
             // the startup window so a dead background page can't brick browsing.
-            // Drive the readiness probe too: without it, bgReady could never
-            // latch from this path (evaluation below requires bgReady), and
-            // uBO verdicts would never be consulted during browsing.
-            maybeProbeBackgroundReady()
-            val withinWindow = System.currentTimeMillis() - startedAtMs < SUSPEND_WINDOW_MS
-            return withinWindow && !isMainFrame
+            // Readiness itself is driven by the independent probe loop
+            // (startReadinessLoop), never by this path.
+            return UboReadinessPolicy.verdictWhileNotReady(
+                isMainFrame = isMainFrame,
+                elapsedSinceStartMs = System.currentTimeMillis() - startedAtMs,
+            )
         }
 
         val tabId = tabKey?.let { key -> synchronized(tabsLock) { tabsByKey[key]?.intId } } ?: -1
@@ -693,8 +761,19 @@ class ExtensionRuntime(
             Thread.currentThread().interrupt()
             false
         }
+        if (!completed) {
+            // The background page did not answer in time: this request
+            // fails open (allowed) and is counted as a timeout, never as
+            // a successful protection decision.
+            timeoutTotal.incrementAndGet()
+            publishStatus()
+        }
         val verdict = if (completed) resultCancel == true else false
-        if (verdict) verdictCache[cacheKey] = true
+        if (verdict) {
+            verdictCache[cacheKey] = true
+            blockedTotal.incrementAndGet()
+            publishStatus()
+        }
         Log.d(
             LOG_TAG,
             "verdict eval completed=$completed cancel=$resultCancel tabId=$tabId type=$typeName bgReady=$bgReady",
@@ -764,23 +843,19 @@ class ExtensionRuntime(
      * Establishes background readiness independently of [shouldBlock].
      *
      * `bgReady` is latched by [parseWebRequestResult] from a
-     * `__lwmadeWebRequest` evaluation, but the blocking path only
-     * evaluates while already ready — without this probe the flag could
-     * never flip: the page would be fully booted yet verdicts would
-     * never be consulted. Throttled to [READY_PROBE_INTERVAL_MS]; the
-     * probe's own cancel verdict is ignored, only readiness latches.
-     * Safe from any thread (including the binder thread): the actual
-     * evaluation is posted to the main thread, like every other
-     * host-to-page call.
+     * `__lwmadeWebRequest` evaluation. This probe is driven by the
+     * readiness loop started in [startBackground] (every
+     * [READY_PROBE_INTERVAL_MS] until ready or [UboReadinessPolicy.READY_TIMEOUT_MS]
+     * elapses), so readiness never depends on the blocking path having
+     * run first. The probe's own cancel verdict is ignored; only
+     * readiness latches. Safe from any thread: the evaluation is posted
+     * to the main thread, like every other host-to-page call.
      */
-    private fun maybeProbeBackgroundReady() {
+    private fun probeBackgroundReady() {
         if (bgReady || !running.get()) return
         val webView = bgWebView ?: return
         if (webView in retiredWebViews) return
         val now = System.currentTimeMillis()
-        val last = lastReadyProbeMs.get()
-        if (now - last < READY_PROBE_INTERVAL_MS) return
-        if (!lastReadyProbeMs.compareAndSet(last, now)) return
         val details = JSONObject()
             .put("requestId", "probe")
             .put("url", "https://lwmade.probe/")
@@ -842,11 +917,33 @@ class ExtensionRuntime(
             bgReady = false
         }
 
-        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-            val uri = request.url ?: return null
-            if (uri.host != HOST) return null
-            return serveExtensionFile(uri.path ?: return null)
+        /**
+         * Only the extension's own origin may load in this WebView. The background
+         * page holds the [Bridge] JavaScript interface, so any navigation to another
+         * origin would expose that interface to foreign content.
+         */
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val uri = request.url
+            return !BackgroundPagePolicy.allows(uri?.scheme, uri?.host)
         }
+
+        /**
+         * Deny by default. The background page is served only from [HOST]; every other
+         * request (remote scripts, fetch, XHR, subframes) gets an empty 404 so the
+         * page cannot reach the network or load foreign content.
+         */
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val uri = request.url
+            if (uri == null || !BackgroundPagePolicy.allows(uri.scheme, uri.host)) return denied()
+            val path = uri.path ?: return denied()
+            return serveExtensionFile(path) ?: denied()
+        }
+
+        private fun denied(): WebResourceResponse =
+            WebResourceResponse(
+                "text/plain", "UTF-8", 404, "Not Found", emptyMap(),
+                ByteArrayInputStream(ByteArray(0)),
+            )
 
         override fun onReceivedError(
             view: WebView,
@@ -985,11 +1082,12 @@ class ExtensionRuntime(
     // Bridge
     // =========================================================================
 
-    private enum class BridgeContext { BACKGROUND, CONTENT }
-
+    /**
+     * The only JavaScript bridge. It is attached solely to the extension's own
+     * background WebView, which only ever loads [ORIGIN]/background.html (see
+     * [BackgroundClient.shouldOverrideUrlLoading]). Tab WebViews never receive it.
+     */
     private inner class Bridge(
-        val context: BridgeContext,
-        val tabKey: String?,
         val webView: WebView,
     ) {
         @JavascriptInterface
@@ -997,11 +1095,6 @@ class ExtensionRuntime(
             handleBridgeMessage(this, json)
         }
     }
-
-    private val contentKindAllowlist = setOf(
-        "portConnect", "portMessage", "portDisconnect",
-        "runtimeSendMessage", "tabMessageResponse",
-    )
 
     private fun handleBridgeMessage(bridge: Bridge, json: String) {
         val request = runCatching { JSONObject(json) }.getOrNull() ?: return
@@ -1013,13 +1106,6 @@ class ExtensionRuntime(
         val payload = request.optJSONObject("payload") ?: JSONObject()
         val requestId = if (request.has("id")) request.optInt("id") else null
 
-        if (bridge.context == BridgeContext.CONTENT) {
-            val expectedNonce = bridge.tabKey?.let { nonceByTabKey[it] }
-            if (!running.get() || kind !in contentKindAllowlist || request.optString("nonce") != expectedNonce) {
-                if (requestId != null) reply(bridge, requestId, null, "forbidden")
-                return
-            }
-        }
 
         fun replyLater(value: Any?, error: String?) {
             if (requestId != null) reply(bridge, requestId, value, error)
@@ -1040,11 +1126,10 @@ class ExtensionRuntime(
                 "storage.local.set" -> {
                     val store = jsonStorage ?: return replyLater(null, null)
                     val items = payload.optJSONObject("items") ?: JSONObject()
-                    // Defense in depth (the shim already drops these): never
-                    // persist values whose serialization is huge — rewriting
-                    // the whole store file around a multi-MB value per set
-                    // stalls background boot. The set still reports success;
-                    // the value lives on in the page-side cache only.
+                    // Sanity cap only. Large values (uBO's compiled list caches,
+                    // a few MB) are stored in their own files by ExtensionJsonStorage,
+                    // so they are persisted rather than dropped. Values above the cap
+                    // are skipped, and the set still reports success.
                     val kept = JSONObject()
                     items.keys().forEach { key ->
                         val value = items.opt(key)
@@ -1114,12 +1199,9 @@ class ExtensionRuntime(
                 "runtime.reload" -> mainHandler.post { bgWebView?.reload() }
                 "runtimeSendMessage" -> {
                     val message = payload.opt("message")
-                    val sender = when (bridge.context) {
-                        BridgeContext.BACKGROUND -> JSONObject()
-                            .put("id", EXTENSION_ID)
-                            .put("url", "$ORIGIN/background.html")
-                        BridgeContext.CONTENT -> senderForTabKey(bridge.tabKey)
-                    }
+                    val sender = JSONObject()
+                        .put("id", EXTENSION_ID)
+                        .put("url", "$ORIGIN/background.html")
                     val msgRequestId = messageRequestSeq.incrementAndGet()
                     val bg = bgWebView
                     if (bg == null || !running.get()) {
@@ -1140,20 +1222,6 @@ class ExtensionRuntime(
                 }
 
                 // -- ports --
-                "portConnect" -> {
-                    // Content-initiated: open the background side.
-                    val portId = payload.optString("portId")
-                    val name = payload.optString("name")
-                    val tabKey = bridge.tabKey ?: return
-                    portPairs[portId] = PortPair(tabKey)
-                    val bg = bgWebView ?: return
-                    val sender = senderForTabKey(tabKey)
-                    evalOnWebView(
-                        bg,
-                        "window.__lwmadePortConnect && window.__lwmadePortConnect(" + JSONObject.quote(portId) + "," +
-                            JSONObject.quote(name) + "," + JSONObject.quote(sender.toString()) + ")",
-                    )
-                }
                 "tabs.connect" -> {
                     // Background-initiated: open the content side in the target tab.
                     val portId = payload.optString("portId")
@@ -1172,37 +1240,23 @@ class ExtensionRuntime(
                     )
                 }
                 "portMessage" -> {
+                    // Background-only: the background sends to a tab-side port.
                     val portId = payload.optString("portId")
                     val pair = portPairs[portId] ?: return
                     val message = messageToJson(payload.opt("message"))
-                    if (bridge.context == BridgeContext.BACKGROUND) {
-                        val tabWebView = tabWebViewProvider?.invoke(pair.contentTabKey) ?: return
-                        evalOnWebView(
-                            tabWebView,
-                            "window.__lwmadePortMessage && window.__lwmadePortMessage(" + JSONObject.quote(portId) + "," +
-                                JSONObject.quote(message) + ")",
-                        )
-                    } else {
-                        val bg = bgWebView ?: return
-                        evalOnWebView(
-                            bg,
-                            "window.__lwmadePortMessage && window.__lwmadePortMessage(" + JSONObject.quote(portId) + "," +
-                                JSONObject.quote(message) + ")",
-                        )
-                    }
+                    val tabWebView = tabWebViewProvider?.invoke(pair.contentTabKey) ?: return
+                    evalOnWebView(
+                        tabWebView,
+                        "window.__lwmadePortMessage && window.__lwmadePortMessage(" + JSONObject.quote(portId) + "," +
+                            JSONObject.quote(message) + ")",
+                    )
                 }
                 "portDisconnect" -> {
                     val portId = payload.optString("portId")
                     val pair = portPairs.remove(portId) ?: return
-                    if (bridge.context == BridgeContext.BACKGROUND) {
-                        val tabWebView = tabWebViewProvider?.invoke(pair.contentTabKey)
-                        if (tabWebView != null) {
-                            evalOnWebView(tabWebView, "window.__lwmadePortDisconnect && window.__lwmadePortDisconnect(" + JSONObject.quote(portId) + ")")
-                        }
-                    } else {
-                        bgWebView?.let { bg ->
-                            evalOnWebView(bg, "window.__lwmadePortDisconnect && window.__lwmadePortDisconnect(" + JSONObject.quote(portId) + ")")
-                        }
+                    val tabWebView = tabWebViewProvider?.invoke(pair.contentTabKey)
+                    if (tabWebView != null) {
+                        evalOnWebView(tabWebView, "window.__lwmadePortDisconnect && window.__lwmadePortDisconnect(" + JSONObject.quote(portId) + ")")
                     }
                 }
                 "tabMessageResponse" -> {
@@ -1497,17 +1551,30 @@ class ExtensionRuntime(
         val info = tabByIntId(tabId) ?: return reply(null, "no tab")
         val tabWebView = tabWebViewProvider?.invoke(info.key) ?: return reply(null, "no tab view")
         val css = details.optString("code").ifEmpty { details.optString("css") }
-        val hash = css.hashCode().toString(16)
+        // SHA-256 key: hashCode() collides, and a collision would make remove
+        // delete an unrelated sheet. Insert replaces an identical sheet, so
+        // repeated triggers never stack duplicate <style> elements.
+        val key = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(css.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        // Both values are JSON-quoted, so they are safe JavaScript string literals.
+        val selectorJs = JSONObject.quote("style[data-lwmade-css=\"$key\"]")
+        val keyJs = JSONObject.quote(key)
+        // Each script returns 'ok' so the reply reflects whether the stylesheet was
+        // actually applied or removed, not just that the request was queued.
         val script = if (remove) {
-            "(function(){var els=document.querySelectorAll('style[data-lwmade-css=\"" + hash +
-                "\"]');for(var i=0;i<els.length;i++){els[i].remove();}})();"
+            "(function(){var els=document.querySelectorAll($selectorJs);" +
+                "for(var i=0;i<els.length;i++){els[i].remove();}return 'ok';})();"
         } else {
-            "(function(){var s=document.createElement('style');s.setAttribute('data-lwmade-css','" +
-                hash + "');s.textContent=" + JSONObject.quote(css) +
-                ";(document.head||document.documentElement).appendChild(s);})();"
+            "(function(){var old=document.querySelectorAll($selectorJs);" +
+                "for(var i=0;i<old.length;i++){old[i].remove();}" +
+                "var s=document.createElement('style');s.setAttribute('data-lwmade-css',$keyJs);" +
+                "s.textContent=${JSONObject.quote(css)};" +
+                "(document.head||document.documentElement).appendChild(s);return 'ok';})();"
         }
-        evalOnWebView(tabWebView, script)
-        reply(null, null)
+        evalOnWebView(tabWebView, script) { value ->
+            if (value == "\"ok\"") reply(null, null) else reply(null, "stylesheet was not applied")
+        }
     }
 
     private fun evalOnWebView(webView: WebView, script: String, callback: (String?) -> Unit) {
@@ -1739,17 +1806,6 @@ class ExtensionRuntime(
     private fun jsonForScript(json: JSONObject): String =
         json.toString().replace("<", "\\u003c")
 
-    private fun cssInjectionJs(css: String): String =
-        "(function(){try{var s=document.createElement('style');" +
-            "s.textContent=" + JSONObject.quote(css) +
-            ";(document.head||document.documentElement).appendChild(s);}catch(e){}})();\n"
-
-    private fun randomNonce(length: Int): String {
-        val alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
-        val random = java.util.Random()
-        return (1..length).map { alphabet[random.nextInt(alphabet.length)] }.joinToString("")
-    }
-
     companion object {
         const val ORIGIN = "https://lwmade.ubo"
         const val HOST = "lwmade.ubo"
@@ -1757,10 +1813,9 @@ class ExtensionRuntime(
         const val WINDOW_ID = 1
         private const val LOG_TAG = "LwmadeUbo"
         private const val LARGE_BRIDGE_MESSAGE_CHARS = 2_000_000
-        private const val MAX_PERSIST_VALUE_CHARS = 4_000_000
+        private const val MAX_PERSIST_VALUE_CHARS = 32_000_000
 
         private const val SHIM_BACKGROUND_ASSET = "ubo-shim/background.js"
-        private const val SHIM_CONTENT_ASSET = "ubo-shim/content.js"
         private const val MAX_CACHE_ENTRIES = 4096
         private const val MAX_BG_RESTARTS = 3
         // Blocking-webRequest semantics require waiting for the verdict;
@@ -1769,11 +1824,10 @@ class ExtensionRuntime(
         // 500ms bounds the per-request stall while letting real verdicts
         // land; timeout still fails open.
         private const val DECISION_TIMEOUT_MS = 500L
-        private const val SUSPEND_WINDOW_MS = 20_000L
         private const val READY_PROBE_INTERVAL_MS = 500L
 
 
-        private val CONTENT_ORIGIN_RULES = setOf("http://*/*", "https://*/*")
+
 
         /** Stable fake Chrome-style extension id (a-p alphabet, 32 chars). */
         val EXTENSION_ID: String = run {
@@ -1788,24 +1842,5 @@ class ExtensionRuntime(
             }
         }
 
-        // Minimal match-pattern evaluator injected ahead of content scripts,
-        // mirroring the host-side MatchPattern for the declared patterns.
-        private const val MATCHER_JS =
-            "window.__lwmadeMatches=function(url,patterns){" +
-                "for(var i=0;i<patterns.length;i++){var p=patterns[i];" +
-                "if(p==='<all_urls>'){if(url.indexOf('http://')===0||url.indexOf('https://')===0)return true;continue;}" +
-                "var pi=p.indexOf('://');if(pi===-1)continue;" +
-                "var ps=p.slice(0,pi),rest=p.slice(pi+3),sl=rest.indexOf('/');" +
-                "var ph=sl===-1?rest:rest.slice(0,sl),pp=sl===-1?'/*':rest.slice(sl);" +
-                "var ui=url.indexOf('://');if(ui===-1)continue;" +
-                "var us=url.slice(0,ui);if(ps!=='*'&&ps!==us)continue;" +
-                "var ur=url.slice(ui+3),us2=ur.indexOf('/');" +
-                "var uh=us2===-1?ur:ur.slice(0,us2),up=us2===-1?'/':ur.slice(us2);" +
-                "if(ph==='*'){}else if(ph.indexOf('*.')===0){var sfx=ph.slice(2);" +
-                "if(uh!==sfx&&uh.slice(-(sfx.length+1))!=='.'+sfx)continue;}" +
-                "else if(ph!==uh)continue;" +
-                "if(pp.charAt(pp.length-1)==='*'){if(up.indexOf(pp.slice(0,-1))===0)return true;}" +
-                "else if(up===pp)return true;}" +
-                "return false;};"
     }
 }

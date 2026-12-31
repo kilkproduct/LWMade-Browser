@@ -99,3 +99,22 @@ fn websocket_scheme_is_classified_by_type() {
         Decision::Allow
     );
 }
+
+#[test]
+fn cached_rule_counts_track_loads_and_clear() {
+    let mut e = FilterEngine::new();
+    e.load_filter_list("||a.example.com^\n@@||ok.example.com^\n");
+    e.load_filter_list("||b.example.com^\n||c.example.com^\n@@||d.example.com^\n");
+    let s = e.stats();
+    assert_eq!(s.blocking_rules, 3);
+    assert_eq!(s.exception_rules, 2);
+    assert_eq!(e.blocking_rule_count(), 3);
+    assert_eq!(e.exception_rule_count(), 2);
+    e.clear();
+    let s = e.stats();
+    assert_eq!(s.blocking_rules, 0);
+    assert_eq!(s.exception_rules, 0);
+    e.load_filter_list("||z.example.com^\n");
+    assert_eq!(e.stats().blocking_rules, 1);
+    assert_eq!(e.stats().exception_rules, 0);
+}

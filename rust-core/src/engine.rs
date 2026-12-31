@@ -48,6 +48,11 @@ pub struct EngineStats {
 
 pub struct FilterEngine {
     rules: Vec<NetworkRule>,
+    /// Cached counts so `stats()` does not rescan `rules` on every call.
+    /// Only `load_filter_list_classified` and `clear` change `rules`, and both
+    /// keep these in sync.
+    blocking_rule_total: usize,
+    exception_rule_total: usize,
     raw_lists: Vec<String>,
     checked: AtomicU64,
     blocked: AtomicU64,
@@ -69,6 +74,8 @@ impl FilterEngine {
     pub fn new() -> Self {
         Self {
             rules: Vec::new(),
+            blocking_rule_total: 0,
+            exception_rule_total: 0,
             raw_lists: Vec::new(),
             checked: AtomicU64::new(0),
             blocked: AtomicU64::new(0),
@@ -97,6 +104,13 @@ impl FilterEngine {
         }
         self.cosmetic_seen.fetch_add(parsed.stats.cosmetic_rules as u64, Ordering::Relaxed);
         self.unsupported_seen.fetch_add(parsed.stats.unsupported_rules as u64, Ordering::Relaxed);
+        for rule in &parsed.rules {
+            if rule.is_exception {
+                self.exception_rule_total += 1;
+            } else {
+                self.blocking_rule_total += 1;
+            }
+        }
         self.rules.extend(parsed.rules);
         self.raw_lists.push(text.to_string());
         parsed.stats
@@ -104,6 +118,8 @@ impl FilterEngine {
 
     pub fn clear(&mut self) {
         self.rules.clear();
+        self.blocking_rule_total = 0;
+        self.exception_rule_total = 0;
         self.raw_lists.clear();
     }
 
@@ -112,11 +128,11 @@ impl FilterEngine {
     }
 
     pub fn exception_rule_count(&self) -> usize {
-        self.rules.iter().filter(|r| r.is_exception).count()
+        self.exception_rule_total
     }
 
     pub fn blocking_rule_count(&self) -> usize {
-        self.rules.iter().filter(|r| !r.is_exception).count()
+        self.blocking_rule_total
     }
 
     pub fn is_empty(&self) -> bool {

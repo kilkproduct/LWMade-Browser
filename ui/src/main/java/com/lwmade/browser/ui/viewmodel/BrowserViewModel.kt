@@ -3,6 +3,7 @@ package com.lwmade.browser.ui.viewmodel
 import android.app.DownloadManager
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
 import android.view.View
 import android.webkit.CookieManager
@@ -11,6 +12,9 @@ import android.webkit.WebView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lwmade.browser.browser.DownloadHandler
+import com.lwmade.browser.browser.DownloadRisk
+import com.lwmade.browser.browser.FileChooserRequest
+import com.lwmade.browser.browser.UploadStager
 import com.lwmade.browser.browser.LwmadeWebChromeClient
 import com.lwmade.browser.browser.LwmadeWebViewClient
 import com.lwmade.browser.browser.TabManager
@@ -20,6 +24,12 @@ import com.lwmade.browser.browser.WebChromeClientCallbacks
 import com.lwmade.browser.browser.WebViewClientCallbacks
 import com.lwmade.browser.browser.WebViewConfigurator
 import com.lwmade.browser.browser.WebViewPool
+import com.lwmade.browser.browser.PrivateProfiles
+import com.lwmade.browser.browser.WebPermissions
+import com.lwmade.browser.privacy.PermissionPolicy
+import com.lwmade.browser.privacy.SitePermissionStore
+import com.lwmade.browser.browser.RendererWatchdog
+import com.lwmade.browser.browser.WebStorageCleaner
 import com.lwmade.browser.extensions.BundledExtension
 import com.lwmade.browser.extensions.ExtensionManager
 import com.lwmade.browser.extensions.ExtensionRuntime
@@ -124,6 +134,12 @@ class BrowserViewModel(
     // Lifetime blocking totals = persisted base + (session counters - last flushed snapshot).
     // Guarded by statsLock: refreshes arrive from WebView binder threads.
     private val statsLock = Any()
+
+    /**
+     * Per-site permission choices. Kept in memory: no prompt writes to it yet,
+     * so every request is denied (see docs/REQUIREMENTS.md, REQ-PERM-01).
+     */
+    private val sitePermissions = SitePermissionStore()
     private var lifetimeBase = BlockingTotals.ZERO
     private var lastFlushed = BlockingTotals.ZERO
     @Volatile private var lastFlushAtMs = 0L
@@ -156,6 +172,13 @@ class BrowserViewModel(
 
     private val _fullscreen = MutableStateFlow<FullscreenState?>(null)
     val fullscreen: StateFlow<FullscreenState?> = _fullscreen.asStateFlow()
+
+    /**
+     * Last captured preview per tab id, for the tab switcher. Held in memory
+     * only: never written to disk, and dropped when the tab closes.
+     */
+    private val _thumbnails = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
+    val thumbnails: StateFlow<Map<String, Bitmap>> = _thumbnails.asStateFlow()
 
     private val downloadHandler = DownloadHandler(deps.appContext, deps.downloadRepository)
     private val pendingNavigations = mutableMapOf<String, String>()
@@ -253,8 +276,15 @@ class BrowserViewModel(
 
     fun webViewFor(tabId: String): WebView {
         val newlyCreated = pool.peek(tabId) == null
-        val webView = pool.getOrCreate(tabId) { clientsFor(tabId) }
-        if (newlyCreated) deps.extensionRuntime.prepareTabWebView(tabId, webView)
+        val isPrivate = tabs.value.firstOrNull { it.id == tabId }?.isPrivate == true
+        val webView = pool.getOrCreate(tabId, isPrivate) { clientsFor(tabId) }
+        if (newlyCreated && isPrivate && !pool.isIsolated(tabId)) {
+            showMessage("Private tabs share cookies and storage with normal tabs on this WebView version")
+        }
+        if (newlyCreated) {
+            deps.extensionRuntime.prepareTabWebView(tabId, webView)
+            attachRendererWatchdog(tabId, webView)
+        }
         if (tabId !in defaultUserAgents) {
             defaultUserAgents[tabId] = webView.settings.userAgentString
         }
@@ -268,6 +298,38 @@ class BrowserViewModel(
     }
 
     fun consumePendingNavigation(tabId: String): String? = pendingNavigations.remove(tabId)
+
+    /**
+     * Terminates a tab's renderer when the page stays unresponsive for
+     * [RendererWatchdog.DEFAULT_TERMINATE_AFTER_MS]. The renderer-gone path then
+     * reloads the tab. API 29+ only (WebViewRenderProcess.terminate); on older
+     * releases unresponsive pages are left to the user, as before.
+     */
+    @android.annotation.TargetApi(android.os.Build.VERSION_CODES.Q)
+    private fun attachRendererWatchdog(tabId: String, webView: WebView) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) return
+        val watchdog = RendererWatchdog()
+        webView.setWebViewRenderProcessClient(object : android.webkit.WebViewRenderProcessClient() {
+            override fun onRenderProcessUnresponsive(
+                view: WebView,
+                renderer: android.webkit.WebViewRenderProcess?,
+            ) {
+                if (watchdog.onUnresponsive() && renderer != null) {
+                    if (tabId == activeTabId.value) {
+                        showMessage("This page stopped responding and was reloaded")
+                    }
+                    renderer.terminate()
+                }
+            }
+
+            override fun onRenderProcessResponsive(
+                view: WebView,
+                renderer: android.webkit.WebViewRenderProcess?,
+            ) {
+                watchdog.onResponsive()
+            }
+        })
+    }
 
     private fun clientsFor(tabId: String): Pair<LwmadeWebViewClient, LwmadeWebChromeClient> {
         val viewCallbacks = object : WebViewClientCallbacks {
@@ -284,6 +346,7 @@ class BrowserViewModel(
             override fun onPageFinished(url: String, title: String) {
                 deps.extensionRuntime.onTabPageFinished(tabId, url)
                 val webView = pool.peek(tabId)
+                captureThumbnail(tabId)
                 tabManager.updateTab(tabId) {
                     it.copy(
                         url = url,
@@ -385,6 +448,17 @@ class BrowserViewModel(
             override fun onHideCustomView() {
                 hideFullscreen()
             }
+
+            override fun onFileChooserRequested(request: FileChooserRequest) {
+                // Only one picker at a time: resolve any earlier request as cancelled.
+                _fileChooser.value?.callback?.onReceiveValue(null)
+                uploadStager.clearStaged()
+                _fileChooser.value = request
+            }
+
+            override fun onUploadRefused(message: String) {
+                showMessage(message)
+            }
         }
 
         return LwmadeWebViewClient(
@@ -394,8 +468,16 @@ class BrowserViewModel(
             extensionBlocker = { url, initiatorUrl, type, isMainFrame, method ->
                 deps.extensionRuntime.shouldBlock(url, initiatorUrl, type, isMainFrame, method, tabId)
             },
+            isPrivateTab = tabs.value.firstOrNull { it.id == tabId }?.isPrivate == true,
         ) to
-            LwmadeWebChromeClient(chromeCallbacks)
+            LwmadeWebChromeClient(chromeCallbacks) { permission, origin ->
+                PermissionPolicy.decide(
+                    permission,
+                    origin,
+                    stored = sitePermissions.choiceFor(permission, origin),
+                    runtimeGranted = WebPermissions.isRuntimeGranted(deps.appContext, permission),
+                )
+            }
     }
 
     /**
@@ -457,6 +539,33 @@ class BrowserViewModel(
         if (webView.progress in 1..99) webView.stopLoading() else webView.reload()
     }
 
+    /**
+     * Snapshots a tab's WebView at quarter scale for the tab switcher. Must run
+     * on the main thread. Does nothing if the WebView has no size yet (for
+     * example, it has never been shown).
+     */
+    /** Refreshes previews for every tab whose WebView is live and laid out. */
+    fun captureAllThumbnails() {
+        tabs.value.forEach { captureThumbnail(it.id) }
+    }
+
+    fun captureThumbnail(tabId: String) {
+        val webView = pool.peek(tabId) ?: return
+        val width = webView.width
+        val height = webView.height
+        if (width <= 0 || height <= 0) return
+        val scale = 0.25f
+        val bitmap = Bitmap.createBitmap(
+            (width * scale).toInt().coerceAtLeast(1),
+            (height * scale).toInt().coerceAtLeast(1),
+            Bitmap.Config.RGB_565,
+        )
+        val canvas = Canvas(bitmap)
+        canvas.scale(scale, scale)
+        webView.draw(canvas)
+        _thumbnails.update { it + (tabId to bitmap) }
+    }
+
     fun newTab(isPrivate: Boolean = false, url: String = ""): TabState {
         val tab = tabManager.createTab(isPrivate = isPrivate, url = url)
         if (url.isNotBlank()) pendingNavigations[tab.id] = url
@@ -464,16 +573,22 @@ class BrowserViewModel(
     }
 
     fun selectTab(id: String) {
+        // Keep a fresh preview of the tab being left, so the switcher shows what the user last saw.
+        activeTabId.value?.takeIf { it != id }?.let { captureThumbnail(it) }
         tabManager.selectTab(id)
         syncBookmarkState()
     }
 
     fun closeTab(id: String) {
+        val wasPrivate = tabs.value.firstOrNull { it.id == id }?.isPrivate == true
         pool.peek(id)?.let { deps.extensionRuntime.retireWebView(it) }
         pool.destroy(id)
         defaultUserAgents.remove(id)
+        _thumbnails.update { it - id }
         pendingNavigations.remove(id)
         tabManager.closeTab(id)
+        // Last private tab gone: the next private tab starts a fresh profile.
+        if (wasPrivate && tabs.value.none { it.isPrivate }) PrivateProfiles.endSession()
         syncBookmarkState()
     }
 
@@ -531,6 +646,26 @@ class BrowserViewModel(
         loadUrlInTab(activeTab?.id ?: newTab().id, bookmark.url)
     }
 
+    /** Saves a renamed bookmark. Only web addresses are accepted. */
+    fun updateBookmark(bookmark: Bookmark, title: String, url: String) {
+        val trimmedUrl = url.trim()
+        if (!com.lwmade.browser.privacy.UrlUtils.isHttpOrHttps(trimmedUrl)) {
+            showMessage("Enter a web address that starts with https://")
+            return
+        }
+        viewModelScope.launch {
+            val saved = try {
+                deps.bookmarkRepository.update(bookmark.copy(title = title.trim(), url = trimmedUrl))
+            } catch (e: android.database.sqlite.SQLiteConstraintException) {
+                showMessage("That address is already bookmarked")
+                return@launch
+            }
+            showMessage(if (saved) "Bookmark saved" else "That bookmark no longer exists")
+            refreshBookmarks()
+            syncBookmarkState()
+        }
+    }
+
     fun deleteBookmark(bookmark: Bookmark) {
         viewModelScope.launch {
             deps.bookmarkRepository.delete(bookmark.id)
@@ -575,10 +710,17 @@ class BrowserViewModel(
         mimeType: String?,
         contentLength: Long,
     ) {
-        if (settings.value.confirmDownloads) {
-            _pendingDownload.value = PendingDownload(url, userAgent, contentDisposition, mimeType, contentLength)
+        val pending = PendingDownload(url, userAgent, contentDisposition, mimeType, contentLength)
+        val risky = DownloadRisk.classify(
+            DownloadHandler.sanitizeFileName(
+                android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType),
+            ),
+        ) == DownloadRisk.Level.CONFIRM
+        // Risky file types always ask first, even when "ask before downloading" is off.
+        if (settings.value.confirmDownloads || risky) {
+            _pendingDownload.value = pending
         } else {
-            startDownload(PendingDownload(url, userAgent, contentDisposition, mimeType, contentLength))
+            startDownload(pending)
         }
     }
 
@@ -655,11 +797,23 @@ class BrowserViewModel(
                 pool.peek(activeTabId.value ?: "")?.clearHistory()
             }
             if (cookiesAndCache) {
+                // Cookies are process-wide in WebView; flush so the removal is persisted.
                 CookieManager.getInstance().removeAllCookies(null)
                 CookieManager.getInstance().flush()
-                // WebView cache is shared across tabs; clear via any live WebView,
-                // otherwise create-and-destroy is wasteful — skip when no tabs exist.
-                tabs.value.forEach { tab -> pool.peek(tab.id)?.clearCache(true) }
+                // localStorage, WebSQL, IndexedDB and service workers are process-wide too.
+                WebStorageCleaner.deleteAll { }
+                // The HTTP cache is shared, but clearCache is an instance call. Use a live
+                // WebView when one exists, otherwise a short-lived one, so the cache is
+                // cleared even when no tab is open.
+                val live = tabs.value.firstNotNullOfOrNull { tab -> pool.peek(tab.id) }
+                if (live != null) {
+                    live.clearCache(true)
+                } else {
+                    WebView(deps.appContext).apply {
+                        clearCache(true)
+                        destroy()
+                    }
+                }
             }
             if (downloads) {
                 val manager = deps.appContext.getSystemService(DownloadManager::class.java)
@@ -676,16 +830,23 @@ class BrowserViewModel(
 
     // -- Filter lists --------------------------------------------------------------
 
+    /**
+     * Called once per blocked request. Reads the engine stats exactly once and
+     * derives the blocking snapshot from that read, so a block does not cost a
+     * second native stats call.
+     */
     private fun refreshEngineStats() {
-        _engineStats.value = deps.filterEngine.stats()
+        val stats = deps.filterEngine.stats()
+        _engineStats.value = stats
         _ruleCount.value = deps.filterEngine.ruleCount()
-        publishBlockingUi(counterSnapshot())
+        publishBlockingUi(snapshotOf(stats))
     }
 
     /** Point-in-time counters: Rust engine totals plus extension blocks. */
-    private fun counterSnapshot(): BlockingTotals {
-        val s = deps.filterEngine.stats()
-        return BlockingTotals(
+    private fun counterSnapshot(): BlockingTotals = snapshotOf(deps.filterEngine.stats())
+
+    private fun snapshotOf(s: EngineStats): BlockingTotals =
+        BlockingTotals(
             checked = s.checked,
             ads = s.blockedAds,
             trackers = s.blockedTrackers,
@@ -693,7 +854,6 @@ class BrowserViewModel(
             exceptions = s.exceptions,
             extensionBlocked = extensionBlockedCount.get(),
         )
-    }
 
     /** Called by the extension runtime when an extension blocks a request. */
     fun recordExtensionBlock() {
@@ -938,6 +1098,46 @@ class BrowserViewModel(
         viewModelScope.launch { deps.settingsRepository.setConfirmDownloads(confirm) }
 
     // -- Misc -------------------------------------------------------------------------
+
+    // -- Uploads -------------------------------------------------------------------
+
+    private val uploadStager = UploadStager(deps.appContext)
+    private val _fileChooser = MutableStateFlow<FileChooserRequest?>(null)
+
+    /** Set while a page waits for a file. The UI opens the picker and calls [onUploadPicked]. */
+    val fileChooser: StateFlow<FileChooserRequest?> = _fileChooser.asStateFlow()
+
+    /**
+     * The user picked files (or cancelled with an empty list). Each file is checked and
+     * stripped of metadata on a background thread. Originals are never modified. Refused
+     * files are reported and not uploaded.
+     */
+    fun onUploadPicked(uris: List<Uri>) {
+        val request = _fileChooser.value ?: return
+        _fileChooser.value = null
+        if (uris.isEmpty()) {
+            request.callback.onReceiveValue(null)
+            return
+        }
+        viewModelScope.launch {
+            val outcomes = withContext(Dispatchers.IO) { uris.map { uploadStager.stage(it) } }
+            val ok = outcomes.filterIsInstance<UploadStager.Outcome.Ok>()
+            val refused = outcomes.filterIsInstance<UploadStager.Outcome.Refused>()
+            val removed = ok.flatMap { it.removed }.distinct()
+            when {
+                refused.isNotEmpty() -> showMessage(refused.first().reason)
+                removed.isNotEmpty() -> showMessage("Metadata removed from the upload: ${removed.joinToString(", ")}")
+            }
+            request.callback.onReceiveValue(
+                if (ok.isEmpty()) null else ok.map { it.uri }.toTypedArray(),
+            )
+        }
+    }
+
+    /** Removes sanitized copies left by earlier sessions. Called once at startup. */
+    fun clearStagedUploads() {
+        viewModelScope.launch(Dispatchers.IO) { uploadStager.clearStaged() }
+    }
 
     fun showMessage(text: String) {
         _message.update { text }

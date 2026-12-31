@@ -88,6 +88,18 @@ class BrowserDatabase(context: Context) :
     fun deleteBookmark(id: Long): Int =
         writableDatabase.delete("bookmarks", "id = ?", arrayOf(id.toString()))
 
+    /**
+     * Renames a bookmark. Throws [android.database.sqlite.SQLiteConstraintException]
+     * if [url] is already bookmarked under another row (the URL column is UNIQUE).
+     */
+    fun updateBookmark(id: Long, title: String, url: String): Int {
+        val values = ContentValues().apply {
+            put("title", title)
+            put("url", url)
+        }
+        return writableDatabase.update("bookmarks", values, "id = ?", arrayOf(id.toString()))
+    }
+
     fun deleteBookmarkByUrl(url: String): Int =
         writableDatabase.delete("bookmarks", "url = ?", arrayOf(url))
 

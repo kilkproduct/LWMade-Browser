@@ -22,7 +22,12 @@ What we hook: `WebViewClient.shouldInterceptRequest(WebView, WebResourceRequest)
 
 ## Cosmetic filtering
 
-`##` / `#@#` / `#$#` rules are parsed and counted (dashboard/engine stats) but **not applied**. Applying them requires injecting CSS/JS per page (e.g. `evaluateJavascript` inserting a `<style>`), which would (a) run page-privileged script on every site, contradicting the no-injection stance for *our* code, and (b) flash unhidden content. Brave/uBO do this inside Chromium where it is safe; WebView offers no author-stylesheet API. Network blocking is the milestone-1 mechanism; cosmetic support is future work behind an explicit design review.
+Cosmetic support is **partial and not yet verified on a device**.
+
+- uBO's domain-specific element-hiding selectors (`##`, `#@#` exceptions) are applied in the **main frame only**. The host replays uBO's own content-script bootstrap message to the background, and uBO applies the resulting CSS through `tabs.insertCSS`. The host injects it as a `<style>` element with a JSON-quoted body and a SHA-256 key, so repeated triggers replace the sheet instead of stacking copies.
+- **Not applied:** generic (page-DOM-dependent) selectors, procedural filters, `#$#` style rules, scriptlets (`+js`), and iframe content. These need page-side scripts, and tab WebViews must not get a JavaScript bridge (see SECURITY.md).
+- Because the sheet is inserted after load, hidden elements may flash briefly before the rule applies. Document-start injection would avoid that, but it requires a page-side script, so it is not used.
+- Cosmetic counts shown in the dashboard are not yet wired to live hits and are not claimed as blocked content.
 
 ## Request-type fidelity
 
@@ -30,11 +35,15 @@ WebView does not report Chromium-style request types. `ResourceTypeInference` co
 
 ## Anti-fingerprinting surface
 
-Native defenses (see PRIVACY.md table): third-party cookie blocking, geolocation setting, permission denial. On top of that, a document-start script (`FingerprintShield`) does **readback-only** filtering when fingerprint defenses are on: canvas/WebGL readout perturbation seeded per site, and removal of private-address WebRTC ICE candidates. This is JavaScript-level mitigation — detectable by a determined site and therefore reported **Partial**, never Supported; it does not falsify displayed values. **Unsupported** (no usable hook): audio fingerprinting, screen/DPR/hardware metrics overrides, timezone/locale override, font allowlisting (kept default UA intentionally; relay-less WebRTC still exposes the public IP during calls). Any future defense must state its mechanism and honest status; claiming native-equivalent protection for JS wrappers is rejected by policy.
+Native defenses (see PRIVACY.md table): third-party cookie blocking, geolocation setting, permission denial. On top of that, a document-start script (`FingerprintShield`) does **readback-only** filtering when fingerprint defenses are on: canvas/WebGL/audio readout perturbation seeded per session and site, font-measurement offsets, coarse `hardwareConcurrency`/`deviceMemory`/`colorDepth` values, generic WebGL GPU strings, and removal of private-address WebRTC ICE candidates. This is JavaScript-level mitigation — detectable by a determined site and therefore reported **Partial**, never Supported; it does not falsify displayed values. **Unsupported** (no usable hook, or changing it would break pages): screen size and DPR, timezone/locale override, font allowlisting (kept default UA intentionally; relay-less WebRTC still exposes the public IP during calls). Any future defense must state its mechanism and honest status; claiming native-equivalent protection for JS wrappers is rejected by policy.
+
+## File uploads
+
+WebView calls `onShowFileChooser` for `<input type=file>`. This app answers it with a system picker that offers only JPEG and PNG (see PRIVACY.md, "File uploads"). Camera capture is not offered. Pages asking only for other types receive a refusal message. Drag-and-drop uploads are not part of this path and are not tested.
 
 ## Extensions on WebView
 
-No extension runtime exists (see EXTENSIONS.md): no background execution, no `chrome.webRequest`, no isolated worlds, no browser-action surfaces beyond a stub host interface. The capability layer is honest scaffolding, not emulation.
+A limited extension runtime exists (see EXTENSIONS.md): the bundled uBO background page runs in a confined WebView. It has no `chrome.webRequest`, no isolated worlds, and no browser-action surfaces beyond a stub host interface. The capability layer is honest scaffolding, not emulation.
 
 ## What would change these limits
 
